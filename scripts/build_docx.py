@@ -318,7 +318,7 @@ def build_variant(blinded: bool, out_path: Path) -> None:
         "Whether GNNs outperform GBDTs depends directly on biome fire density and spatial spread continuity. In sparse semi-arid sierras "
         "(Córdoba-San Luis, 0.257% prevalence), GBDTs with three 8-neighbor FIRMS features match edge-aware GATv2 (p=0.708) at one-eighth the "
         "training runtime. In fire-dense Corrientes wetlands (2.813% prevalence), edge-aware GATv2 outperforms LightGBM on AP (0.2379 vs. 0.1993, "
-        "p=0.024) and GraphSAGE beats the local MLP (0.2197 vs. 0.1938, p<0.001). Crucially, completing the full_35 edge ablation in Corrientes "
+        "p=0.024) and GraphSAGE beats the local MLP (0.2197 vs. 0.1938, p<0.001). Crucially, the full_35 edge ablation in Corrientes "
         "shows that this improvement stems from distance and elevation edge attributes (GATv2 No-Wind AP=0.2356 vs. Topo-Only AP=0.2232, p<0.001), "
         "whereas daily wind projection provides no significant AP lift (p=0.322). LightGBM retains superior daily Top-10 alert precision (17.39% vs. "
         "16.42%, p=0.012), and standardized logistic regression leads zero-shot cross-biome transfer (AP=0.2065).",
