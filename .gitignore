@@ -1,0 +1,25 @@
+# Python & environments
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Downloaded datasets, caches, and heavy prediction arrays
+data/
+results/preds/
+results/checkpoints/
+*.zip
+*.npy
+*.npz
+*.parquet
+*.csv.gz
+*.pt
+*.pth
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+
+# Unpublished manuscript files (excluded to protect double-anonymous review & publisher rules)
+manuscript/

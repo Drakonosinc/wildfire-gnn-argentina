@@ -1,0 +1,181 @@
+"""Unit tests verifying grid binning, leak-free temporal splits, tie-breaking, and subgroup totals."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from wildfire_gnn.data import (
+    assign_grid_cell,
+    build_firms_features_from_frames,
+    get_frozen_oot_splits,
+    get_walkforward_splits,
+    load_config,
+    shift_firms_lag,
+)
+from wildfire_gnn.metrics import (
+    apply_platt_scaler,
+    compute_fold_metrics,
+    expected_calibration_error,
+    fit_platt_scaler,
+    paired_block_bootstrap,
+    prior_shift_calibrate,
+    sigmoid_np,
+    subgroup_decomposition,
+)
+
+
+CFG_PATH = Path(__file__).resolve().parents[1] / "configs" / "experiment.yaml"
+
+
+def test_grid_cell_indexing_corners() -> None:
+    cfg = load_config(CFG_PATH)
+    reg = cfg["region"]
+    # Top-left corner (lat_max, lon_min) -> row 0, col 0 -> cell_id 0
+    cid_tl = assign_grid_cell(
+        np.array([reg["lat_max"]]),
+        np.array([reg["lon_min"]]),
+        reg["lat_min"],
+        reg["lat_max"],
+        reg["lon_min"],
+        reg["lon_max"],
+        reg["grid_n"],
+    )
+    assert int(cid_tl[0]) == 0
+
+    # Bottom-right corner (lat_min, lon_max) -> row 24, col 24 -> cell_id 624
+    cid_br = assign_grid_cell(
+        np.array([reg["lat_min"]]),
+        np.array([reg["lon_max"]]),
+        reg["lat_min"],
+        reg["lat_max"],
+        reg["lon_min"],
+        reg["lon_max"],
+        reg["grid_n"],
+    )
+    assert int(cid_br[0]) == 624
+
+
+def test_walkforward_splits_strictly_causal_and_exclude_test() -> None:
+    dates = pd.date_range("2016-09-26", "2026-07-29", freq="D")
+    for year in (2022, 2023, 2024):
+        sp = get_walkforward_splits(dates, year, inner_val_days=180, test_start="2025-02-05")
+        assert len(sp.val_days) == 180
+        assert dates[sp.train_days].max() < dates[sp.val_days].min()
+        assert dates[sp.val_days].max() < dates[sp.eval_days].min()
+        assert dates[sp.eval_days].max() < pd.Timestamp("2025-02-05")
+        assert dates[sp.eval_days].min() >= pd.Timestamp(f"{year}-01-01")
+
+
+def test_firms_neighbor_aggregation_and_lag() -> None:
+    cfg = load_config(CFG_PATH)
+    dates = pd.date_range("2022-01-01", periods=4, freq="D")
+    # Put one VIIRS detection in center cell (row=12, col=12 -> lat=-32.75, lon=-65.0) on day 0
+    modis_df = pd.DataFrame(columns=["acq_date", "latitude", "longitude", "frp", "confidence"])
+    viirs_df = pd.DataFrame(
+        {
+            "acq_date": ["2022-01-01"],
+            "latitude": [-32.75],
+            "longitude": [-65.0],
+            "frp": [10.0],
+            "confidence": ["h"],
+        }
+    )
+    X_firms, stats = build_firms_features_from_frames(modis_df, viirs_df, dates, cfg)
+    assert X_firms.shape == (4, 625, 10)
+    assert stats["active_cell_days"] == 1
+    assert stats["neighbor_active_cell_days"] == 8
+    # Center cell (12*25 + 12 = 312) should be active and have confidence 95
+    assert X_firms[0, 312, 0] == 1.0
+    assert X_firms[0, 312, 6] == 95.0
+    # Immediate neighbor cell 313 should have neighbor_active_cells == 1.0
+    assert X_firms[0, 313, 7] == 1.0
+
+    X_lag = shift_firms_lag(X_firms, 2)
+    assert X_lag[0, 312, 0] == 0.0
+    assert X_lag[2, 312, 0] == 1.0
+
+
+def test_metrics_bootstrap_and_subgroups_consistency() -> None:
+    rng = np.random.default_rng(7)
+    n_days, n_nodes = 30, 25
+    dates = pd.date_range("2022-01-01", periods=n_days, freq="D")
+    y = (rng.random((n_days, n_nodes)) < 0.05).astype(np.uint8)
+    y[0, 0] = 1
+    p_a = np.clip(0.3 * y + 0.1 * rng.random((n_days, n_nodes)), 0, 1)
+    p_b = rng.random((n_days, n_nodes)) * 0.2
+
+    m = compute_fold_metrics(y, p_a, dates, n_nodes=n_nodes, top_k=(5,))
+    assert 0.0 <= m["ap"] <= 1.0
+    assert 0.0 <= m["ece_15"] <= 1.0
+
+    boot = paired_block_bootstrap(y, p_a, p_b, dates, k=5, n_boot=100, block_days=5, seed=1)
+    assert boot["delta_ap"] > 0.0
+    assert 0.0 <= boot["p_value_ap"] <= 1.0
+
+    own = (rng.random((n_days, n_nodes)) < 0.1).astype(np.uint8)
+    nei = (rng.random((n_days, n_nodes)) < 0.2).astype(np.uint8)
+    sg = subgroup_decomposition(y, p_a, own, nei, dates, k=5)
+    assert sg["cell_days"].sum() == n_days * n_nodes
+    assert sg["positives"].sum() == int(y.sum())
+    assert sg["top5_alerts"].sum() == n_days * 5
+
+
+def test_calibration_and_frozen_oot_splits() -> None:
+    dates = pd.date_range("2016-09-26", "2026-07-29", freq="D")
+    oot = get_frozen_oot_splits(dates, inner_val_days=180, test_start="2025-02-05")
+    assert len(oot.val_days) == 180
+    assert dates[oot.train_days].max() < dates[oot.val_days].min()
+    assert dates[oot.val_days].max() < pd.Timestamp("2025-02-05")
+    assert dates[oot.eval_days].min() >= pd.Timestamp("2025-02-05")
+
+    rng = np.random.default_rng(12)
+    n = 4000
+    base_logits = rng.normal(-4.5, 1.2, size=n)
+    true_p = 1.0 / (1.0 + np.exp(-base_logits))
+    y = (rng.random(n) < true_p).astype(np.uint8)
+    pos_weight = 50.0
+    shifted_logits = base_logits + np.log(pos_weight)
+
+    raw_ece = expected_calibration_error(y, sigmoid_np(shifted_logits))
+    prior_ece = expected_calibration_error(y, prior_shift_calibrate(shifted_logits, pos_weight))
+    a, b = fit_platt_scaler(shifted_logits[:2000], y[:2000])
+    platt_ece = expected_calibration_error(y[2000:], apply_platt_scaler(shifted_logits[2000:], a, b))
+    assert a > 0.0
+    assert prior_ece < raw_ece
+    assert platt_ece < raw_ece
+
+
+def test_acq_time_cutoff_and_quadrant_buffer() -> None:
+    cfg = load_config(CFG_PATH)
+    dates = pd.date_range("2022-01-01", periods=2, freq="D")
+    modis_df = pd.DataFrame(
+        {
+            "acq_date": ["2022-01-01", "2022-01-01"],
+            "acq_time": [1100, 2000],
+            "latitude": [-32.75, -32.75],
+            "longitude": [-65.0, -65.0],
+            "frp": [12.0, 25.0],
+            "confidence": [80, 90],
+        }
+    )
+    viirs_df = pd.DataFrame(columns=["acq_date", "acq_time", "latitude", "longitude", "frp", "confidence"])
+
+    x_early, st_early = build_firms_features_from_frames(modis_df, viirs_df, dates, cfg, max_acq_time_utc=1200)
+    x_late, st_late = build_firms_features_from_frames(modis_df, viirs_df, dates, cfg, max_acq_time_utc=2100)
+    assert st_early["panel_matched_detections"] == 1
+    assert st_late["panel_matched_detections"] == 2
+    assert x_late[0, 312, 2] > x_early[0, 312, 2]
+
+    # Verify 4 quadrants (144 nodes each) leave buffer row 12 and col 12 excluded (4*144 + 49 = 625)
+    cids = np.arange(625)
+    rr, cc = cids // 25, cids % 25
+    q = np.full(625, -1)
+    q[(rr < 12) & (cc < 12)] = 0
+    q[(rr < 12) & (cc > 12)] = 1
+    q[(rr > 12) & (cc < 12)] = 2
+    q[(rr > 12) & (cc > 12)] = 3
+    assert (q >= 0).sum() == 576
+    assert (q == -1).sum() == 49

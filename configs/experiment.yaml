@@ -1,0 +1,139 @@
+project:
+  name: wildfire-gnn-benchmark
+  author: Esteban Matías Cancino
+  affiliation: Independent Researcher, Argentina
+  email: mat20can@gmail.com
+  orcid: "0009-0007-2447-1199"
+  repository: "https://github.com/Drakonosinc/wildfire-gnn-argentina"
+  target_venue_tier: "Scopus Q2 (0-APC Subscription — Modeling Earth Systems and Environment)"
+
+region:
+  lat_min: -34.5
+  lat_max: -31.0
+  lon_min: -66.5
+  lon_max: -63.5
+  grid_n: 25
+  n_nodes: 625
+  n_edges: 4704
+
+region2_corrientes:
+  name: Corrientes (Esteros del Ibera)
+  lat_min: -30.0
+  lat_max: -26.5
+  lon_min: -59.0
+  lon_max: -56.0
+  grid_n: 25
+  n_nodes: 625
+  n_edges: 4704
+  start_year: 2018
+  end_year: 2024
+  walkforward_years: [2022, 2023, 2024]
+
+drive_ids:
+  gnn_model: "1TVTaA_E77Uwf_UGOUX9PADc3fqOzKaFV"
+  modis_firms: "1IDd-i_TKVHMH7Tzy3j4cZNQuQLl4MHSk"
+  viirs_firms: "1_K76MzeI65fDPJKx8EQXnsm4I1Cbj5o2"
+  lgbm_wf_ref_826: "1jrFaf1BfclLCBlbUKB2cnB5Rrg15nXqe"
+  gatv2_wf_ref_826c: "1JSCmbD86tIuaWLDbTUOGaUbHnbpo1jC7"
+  mcd64a1_qa_827: "1lXv51c2GPFThgEVZwTegFTxa8WgENqPV"
+
+features:
+  base_25:
+    - temperature_2m_C
+    - relative_humidity_2m_pct
+    - precipitation_mm
+    - wind_u_model
+    - wind_v_model
+    - temperature_2m_C_lag1
+    - relative_humidity_2m_pct_lag1
+    - precipitation_mm_lag1
+    - wind_u_model_lag1
+    - wind_v_model_lag1
+    - temperature_2m_C_lag3
+    - relative_humidity_2m_pct_lag3
+    - precipitation_mm_lag3
+    - wind_u_model_lag3
+    - wind_v_model_lag3
+    - temperature_2m_C_lag7
+    - relative_humidity_2m_pct_lag7
+    - precipitation_mm_lag7
+    - wind_u_model_lag7
+    - wind_v_model_lag7
+    - elevation_m
+    - slope_deg
+    - is_imputed
+    - doy_sin
+    - doy_cos
+  firms_own_7:
+    - firms_active_t
+    - firms_detection_count_log1p_t
+    - firms_frp_sum_log1p_t
+    - firms_frp_max_log1p_t
+    - firms_modis_count_log1p_t
+    - firms_viirs_count_log1p_t
+    - firms_confidence_mean_t
+  firms_neighbor_3:
+    - firms_neighbor_active_cells_t
+    - firms_neighbor_detection_count_log1p_t
+    - firms_neighbor_frp_sum_log1p_t
+  unscaled_cols:
+    - is_imputed
+    - doy_sin
+    - doy_cos
+    - firms_active_t
+
+evaluation:
+  walkforward_years: [2022, 2023, 2024]
+  inner_val_days: 180
+  test_start: "2025-02-05"
+  top_k: [5, 10, 25]
+  tie_break_seed_offset: 82642
+  tie_break_mod: 2147483647
+  bootstrap_resamples: 1000
+  bootstrap_block_days: 7
+  bootstrap_seed: 42
+  seeds: [42, 123, 2024, 777, 999]
+  latency_lags_days: [0, 1, 2, 3]
+  operational_cutoffs_utc: [1200, 1800, 2100, 2359]
+
+hyperparameters:
+  lightgbm:
+    learning_rate: 0.03204295908147597
+    num_leaves: 47
+    max_depth: 7
+    min_child_samples: 241
+    subsample: 0.6294077860123063
+    subsample_freq: 1
+    colsample_bytree: 0.748607919427418
+    reg_alpha: 0.04464991153959043
+    reg_lambda: 3.6981403850959267
+    max_bin: 127
+    n_estimators: 600
+    early_stopping_rounds: 50
+  xgboost:
+    learning_rate: 0.032
+    max_depth: 6
+    min_child_weight: 20
+    subsample: 0.7
+    colsample_bytree: 0.75
+    reg_alpha: 0.05
+    reg_lambda: 3.5
+    max_bin: 127
+    n_estimators: 600
+    early_stopping_rounds: 50
+  logreg:
+    c_grid: [0.01, 0.1, 1.0, 10.0]
+    C: 1.0
+    max_iter: 300
+  gnn:
+    hidden_channels: 64
+    heads: 4
+    n_layers: 2
+    dropout: 0.11469905943393448
+    learning_rate: 0.0027970864055344422
+    weight_decay: 0.00021154290797261214
+    loss_type: weighted_bce
+    pos_weight_scale: 0.25
+    max_epochs: 20
+    patience: 4
+    batch_size: 16
