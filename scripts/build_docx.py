@@ -107,30 +107,23 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     _add_heading(doc, "Abstract", level=1)
     _add_para(
         doc,
-        "Graph Neural Networks (GNNs) are increasingly advocated for spatiotemporal wildfire forecasting because fire propagation "
-        "depends on neighborhood contiguity, terrain slope, and wind direction. However, empirical comparisons against well-tuned "
-        "gradient-boosted decision trees (GBDTs) rarely isolate whether observed gains stem from explicit graph message passing "
-        "or from engineered spatial summaries under realistic operational constraints. Here, we conduct a leakage-controlled, multi-seed "
-        "comparative evaluation of 19 configurations—spanning deterministic active-fire heuristics, logistic regression, LightGBM, XGBoost, "
-        "a matched-capacity multi-layer perceptron (MLP), GCN, GraphSAGE, and edge-ablated GATv2 variants—for next-day (t -> t+1) new-burn "
-        "prediction using MODIS MCD64A1 targets, NASA FIRMS detections, NASA POWER meteorology, and terrain elevation across two contrasting "
-        "Argentine fire regimes. In the semi-arid Córdoba-San Luis sierras (3,594 days; 0.257% prevalence), 5-seed expanding walk-forward "
-        "evaluation (2022-2024) shows that GBDTs with three explicit 8-neighbor FIRMS aggregates match edge-aware GATv2 on Average Precision "
-        "(XGBoost AP=0.1653; LightGBM AP=0.1650; GATv2 Full AP=0.1671, paired 7-day block-bootstrap p=0.708) at roughly one-eighth the "
-        "training runtime (18.1 s vs. 142.7 s per seed) and remain competitive across intra-day UTC cutoffs (1200-2359 UTC), 4-quadrant "
-        "spatial block holdouts, and a frozen out-of-time test (2025-2026). By contrast, in the humid subtropical wetlands and grasslands of "
-        f"Corrientes / Esteros del Iberá ({r2_man['n_days']:,} days; {r2_man['prevalence']*100:.3f}% prevalence, ~11x denser fire activity), "
-        "edge-aware GATv2 decisively outperforms LightGBM on overall precision-recall ranking (AP=0.2379 vs. 0.1993, delta=+0.0386, p=0.024) "
-        "and GraphSAGE surpasses the local MLP (AP=0.2197 vs. 0.1938, p<0.001). A targeted edge ablation in Corrientes confirms that this "
-        "gain is driven by geometric distance and topographic elevation edge attributes (AP=0.2356 without wind vs. 0.2232 topology-only, p<0.001), "
-        "whereas daily wind projection adds no statistically significant AP lift (p=0.322) and LightGBM retains superior precision within daily "
-        "top-10 hotspot alerts (17.39% vs. 16.42%, p=0.012). Under zero-shot cross-biome transfer (Córdoba -> Corrientes), standardized "
-        "logistic regression achieves the highest AP (0.2065). Together, these findings demonstrate that the inductive value of graph message "
-        "passing in daily wildfire forecasting is strongly regime-dependent rather than universal.",
+        "Graph Neural Networks (GNNs) are increasingly used for daily wildfire forecasting, yet empirical benchmarks rarely isolate whether gains over "
+        "gradient-boosted decision trees (GBDTs) stem from explicit graph message passing or engineered spatial features. We conduct a leakage-controlled, "
+        "multi-seed evaluation of 19 configurations (heuristics, logistic regression, LightGBM, XGBoost, matched multi-layer perceptron [MLP], GCN, "
+        "GraphSAGE, and edge-ablated GATv2 variants) for next-day (t -> t+1) MCD64A1 burn prediction using NASA FIRMS, NASA POWER meteorology, and "
+        "terrain elevation across two contrasting Argentine biomes. In the semi-arid Córdoba-San Luis sierras (3,594 days; 0.257% prevalence), "
+        "5-seed walk-forward evaluation (2022-2024) shows that GBDTs with three explicit 8-neighbor FIRMS aggregates match edge-aware GATv2 on Average "
+        "Precision (XGBoost: AP=0.1653; LightGBM: 0.1650; GATv2 Full: 0.1671, p=0.708) at one-eighth the training runtime (18.1 s vs. 142.7 s per seed), "
+        "remaining competitive across intra-day UTC cutoffs, 4-quadrant spatial holdouts, and a frozen 2025-2026 test. Conversely, in the fire-dense "
+        f"subtropical wetlands of Corrientes / Esteros del Iberá ({r2_man['n_days']:,} days; {r2_man['prevalence']*100:.3f}% prevalence, ~11x higher), "
+        "edge-aware GATv2 outperforms LightGBM on overall precision-recall (AP=0.2379 vs. 0.1993, p=0.024) and GraphSAGE surpasses the local MLP "
+        "(0.2197 vs. 0.1938, p<0.001). Edge ablation confirms that distance and elevation edge attributes drive this gain (AP=0.2356 without wind vs. "
+        "0.2232 topology-only, p<0.001), whereas wind adds no significant lift (p=0.322) and LightGBM leads daily top-10 alerts (17.39% vs. 16.42%, p=0.012). "
+        "Under zero-shot cross-biome transfer, standardized logistic regression leads (AP=0.2065), demonstrating that graph inductive value is strongly regime-dependent.",
     )
     _add_para(
         doc,
-        "Wildfire prediction; Graph Neural Networks; Gradient-Boosted Decision Trees; NASA FIRMS; MCD64A1; Probability calibration; Cross-biome generalization.",
+        "Wildfire prediction; Graph Neural Networks; Gradient-Boosted Decision Trees; Satellite remote sensing; Probability calibration; Cross-biome generalization.",
         bold_prefix="Keywords: ",
     )
 
