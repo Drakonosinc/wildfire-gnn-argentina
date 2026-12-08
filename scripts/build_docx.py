@@ -226,7 +226,8 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     _add_para(
         doc,
         "In the 540-day Frozen Out-of-Time holdout (2025-02-05 to 2026-07-29; 337,500 cell-days), regional prevalence fell to 0.0916% (309 positives: "
-        "33 Group A, 6 Group B, and 270 [87.4%] Group C cold ignitions without nearby FIRMS, with FIRMS ending 2026-06-30). Because cold ignitions "
+        "33 Group A, 6 Group B, and 270 [87.4%] Group C cold ignitions without nearby FIRMS, with FIRMS ending 2026-06-30; those final 28 "
+        "non-FIRMS days contain only 13 of the 309 positives [4.2%], all treated uniformly as cold Group C observations across models). Because cold ignitions "
         "dominate, GBDTs partition climate/terrain covariates more sharply in Top-10 alerts (63 hits for LightGBM base_25; 92-93 hits with FIRMS), "
         "whereas GATv2 Full leads overall AP (0.0654).",
     )

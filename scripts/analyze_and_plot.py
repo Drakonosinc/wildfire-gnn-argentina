@@ -71,8 +71,8 @@ def _load_preds(preds_dir: Path, key: str, raw: bool = False) -> np.ndarray:
 
 def _save_fig(fig: plt.Figure, out_dir: Path, stem: str) -> None:
     fig.tight_layout()
-    fig.savefig(out_dir / f"{stem}.png", dpi=300, bbox_inches="tight")
-    fig.savefig(out_dir / f"{stem}.pdf", bbox_inches="tight")
+    fig.savefig(out_dir / f"{stem}.png", dpi=300, bbox_inches="tight", pad_inches=0.08)
+    fig.savefig(out_dir / f"{stem}.pdf", bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
 
 
@@ -326,47 +326,7 @@ def main() -> None:
     _compute_qa_sensitivity(ROOT / "data" / "raw" / "mcd64a1_qa_827", y_pooled, dates_pooled, preds, tables_dir)
 
     # ---- Figure 1: Overall Benchmark Comparison (with 95% block-bootstrap CI) ----
-    order_df = all_df.sort_values("ap_ensemble", ascending=True).reset_index(drop=True)
-    regime_colors = {"base_25": "#7f8c8d", "local_32": "#2980b9", "full_35": "#1b4f72"}
-    colors = [regime_colors.get(r, "#555555") for r in order_df["regime"]]
-
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 6.4), sharey=True)
-    y_pos = np.arange(len(order_df))
-    xerr_lo = np.maximum(0.0, order_df["ap_ensemble"] - order_df["ap_ci95_low"])
-    xerr_hi = np.maximum(0.0, order_df["ap_ci95_high"] - order_df["ap_ensemble"])
-    ax1.barh(
-        y_pos,
-        order_df["ap_ensemble"],
-        xerr=[xerr_lo, xerr_hi],
-        capsize=2.5,
-        error_kw={"elinewidth": 1.0, "ecolor": "#222222"},
-        color=colors,
-        height=0.72,
-    )
-    ax1.set_yticks(y_pos)
-    ax1.set_yticklabels(order_df["display_name"])
-    ax1.set_xlabel("Pooled Average Precision (5-Seed Ensemble, 95% Block-Bootstrap CI)")
-    ax1.set_title("(a) Ranking Discrimination (AP)")
-    ax1.grid(axis="x", linestyle="--", alpha=0.35)
-    for idx, (val, hi) in enumerate(zip(order_df["ap_ensemble"], order_df["ap_ci95_high"])):
-        ax1.text(hi + 0.003, idx, f"{val:.4f}", va="center", fontsize=7.3)
-    ax1.set_xlim(0, max(order_df["ap_ci95_high"]) * 1.18)
-
-    ax2.barh(y_pos, order_df["p_at_10"] * 100.0, color=colors, height=0.72)
-    ax2.set_xlabel("Daily Precision@10 (%)")
-    ax2.set_title("(b) Operational Top-10 Alert Precision")
-    ax2.grid(axis="x", linestyle="--", alpha=0.35)
-    for idx, val in enumerate(order_df["p_at_10"] * 100.0):
-        ax2.text(val + 0.06, idx, f"{val:.2f}%", va="center", fontsize=7.3)
-    ax2.set_xlim(0, max(order_df["p_at_10"] * 100.0) * 1.18)
-
-    legend_handles = [
-        Patch(facecolor=regime_colors["base_25"], label="Base 25 (Climate + Terrain)"),
-        Patch(facecolor=regime_colors["local_32"], label="Local 32 (+ Own FIRMS only)"),
-        Patch(facecolor=regime_colors["full_35"], label="Full 35 (+ Neighbor FIRMS)"),
-    ]
-    fig.legend(handles=legend_handles, loc="upper center", ncol=3, frameon=False, bbox_to_anchor=(0.54, 1.02))
-    _save_fig(fig, figs_dir, "fig1_benchmark_comparison")
+    _plot_fig1(tables_dir, figs_dir)
 
     # ---- Figure 2: Complete 2x6 Neural & Edge Ablation ----
     _plot_fig2(tables_dir, figs_dir)
@@ -570,6 +530,52 @@ def _plot_fig6(tables_dir: Path, figs_dir: Path) -> None:
     _save_fig(fig, figs_dir, "fig6_mechanistic_diagnostics")
 
 
+def _plot_fig1(tables_dir: Path, figs_dir: Path) -> None:
+    """Plot Region 1 overall benchmark comparison from all_models_summary.csv."""
+    all_df = pd.read_csv(tables_dir / "all_models_summary.csv")
+    order_df = all_df.sort_values("ap_ensemble", ascending=True).reset_index(drop=True)
+    regime_colors = {"base_25": "#7f8c8d", "local_32": "#2980b9", "full_35": "#1b4f72"}
+    colors = [regime_colors.get(r, "#555555") for r in order_df["regime"]]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 6.4), sharey=True)
+    y_pos = np.arange(len(order_df))
+    xerr_lo = np.maximum(0.0, order_df["ap_ensemble"] - order_df["ap_ci95_low"])
+    xerr_hi = np.maximum(0.0, order_df["ap_ci95_high"] - order_df["ap_ensemble"])
+    ax1.barh(
+        y_pos,
+        order_df["ap_ensemble"],
+        xerr=[xerr_lo, xerr_hi],
+        capsize=2.5,
+        error_kw={"elinewidth": 1.0, "ecolor": "#222222"},
+        color=colors,
+        height=0.72,
+    )
+    ax1.set_yticks(y_pos)
+    ax1.set_yticklabels(order_df["display_name"])
+    ax1.set_xlabel("Pooled Average Precision (5-Seed Ensemble, 95% Block-Bootstrap CI)")
+    ax1.set_title("(a) Ranking Discrimination (AP)")
+    ax1.grid(axis="x", linestyle="--", alpha=0.35)
+    for idx, (val, hi) in enumerate(zip(order_df["ap_ensemble"], order_df["ap_ci95_high"])):
+        ax1.text(hi + 0.003, idx, f"{val:.4f}", va="center", fontsize=7.3)
+    ax1.set_xlim(0, max(order_df["ap_ci95_high"]) * 1.18)
+
+    ax2.barh(y_pos, order_df["p_at_10"] * 100.0, color=colors, height=0.72)
+    ax2.set_xlabel("Daily Precision@10 (%)")
+    ax2.set_title("(b) Operational Top-10 Alert Precision")
+    ax2.grid(axis="x", linestyle="--", alpha=0.35)
+    for idx, val in enumerate(order_df["p_at_10"] * 100.0):
+        ax2.text(val + 0.06, idx, f"{val:.2f}%", va="center", fontsize=7.3)
+    ax2.set_xlim(0, max(order_df["p_at_10"] * 100.0) * 1.18)
+
+    legend_handles = [
+        Patch(facecolor=regime_colors["base_25"], label="Base 25 (Climate + Terrain)"),
+        Patch(facecolor=regime_colors["local_32"], label="Local 32 (+ Own FIRMS only)"),
+        Patch(facecolor=regime_colors["full_35"], label="Full 35 (+ Neighbor FIRMS)"),
+    ]
+    fig.legend(handles=legend_handles, loc="upper center", ncol=3, frameon=False, bbox_to_anchor=(0.54, 1.02))
+    _save_fig(fig, figs_dir, "fig1_benchmark_comparison")
+
+
 def _plot_fig2(tables_dir: Path, figs_dir: Path) -> None:
     """Plot 2x6 neural & edge-attribute ablation with clean top legend outside bars."""
     all_df = pd.read_csv(tables_dir / "all_models_summary.csv")
@@ -634,7 +640,7 @@ def _plot_fig8(tables_dir: Path, figs_dir: Path) -> None:
     ax2.set_yticks(y2)
     ax2.set_yticklabels(zs_s["display_name"], fontsize=7.8)
     ax2.set_xlabel("Zero-Shot Average Precision (Trained in Region 1)")
-    ax2.set_title("(b) Cross-Biome Zero-Shot Transfer (Region 1 -> Region 2)")
+    ax2.set_title("(b) Zero-Shot Transfer (R1 → R2)")
     ax2.grid(axis="x", linestyle="--", alpha=0.35)
     for i, val in enumerate(zs_s["ap_ensemble"]):
         ax2.text(val + 0.003, i, f"{val:.4f}", va="center", fontsize=7.1)
@@ -658,6 +664,7 @@ if __name__ == "__main__":
     if "--fig6-only" in sys.argv:
         _plot_fig6(ROOT / "results" / "tables", ROOT / "results" / "figures")
     elif "--figs-from-csv" in sys.argv:
+        _plot_fig1(ROOT / "results" / "tables", ROOT / "results" / "figures")
         _plot_fig2(ROOT / "results" / "tables", ROOT / "results" / "figures")
         _plot_fig6(ROOT / "results" / "tables", ROOT / "results" / "figures")
         _plot_fig8(ROOT / "results" / "tables", ROOT / "results" / "figures")
