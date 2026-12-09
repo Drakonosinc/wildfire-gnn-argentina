@@ -107,18 +107,18 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     _add_heading(doc, "Abstract", level=1)
     _add_para(
         doc,
-        "Graph Neural Networks (GNNs) are increasingly used for daily wildfire forecasting, yet benchmarks rarely isolate whether gains over "
-        "gradient-boosted decision trees (GBDTs) stem from graph message passing or engineered spatial features. We evaluate 19 configurations "
-        "(heuristics, logistic regression, LightGBM, XGBoost, matched MLP, GCN, GraphSAGE, and edge-ablated GATv2) for next-day (t -> t+1) MCD64A1 "
+        "Graph Neural Networks (GNNs) are widely used for daily wildfire forecasting, yet benchmarks rarely isolate whether gains over "
+        "gradient-boosted decision trees (GBDTs) stem from message passing or engineered spatial features. We evaluate 19 configurations "
+        "(heuristics, logistic regression, LightGBM, XGBoost, MLP, GCN, GraphSAGE, and edge-ablated GATv2) for next-day (t -> t+1) MCD64A1 "
         "burn prediction using NASA FIRMS, NASA POWER meteorology, and elevation across two Argentine biomes. In semi-arid Córdoba-San Luis "
         "(3,594 days; 0.257% prevalence), 5-seed walk-forward evaluation (2022-2024) finds no statistically significant Average Precision (AP) difference "
         "between GBDTs with three 8-neighbor FIRMS features and edge-aware GATv2 (XGBoost 0.1653, LightGBM 0.1650, GATv2 Full 0.1671, p=0.708; "
         "single-seed GBDTs 0.1628-0.1645 vs. 0.1588), while GPU XGBoost runs ~8x faster (18.1 s vs. 142.7 s; CPU LightGBM 125.0 s). In a frozen "
-        "2025-2026 holdout, GATv2 Full leads global AP (0.0654 vs. 0.0545-0.0588) while GBDTs lead top-10 hits (92-93 vs. 58). In fire-dense "
+        "2025-2026 holdout, GATv2 Full leads global AP (0.0654 vs. 0.0545-0.0588) while GBDTs lead top-10 hits (92-93 vs. 58). In "
         f"Corrientes wetlands ({r2_man['n_days']:,} days; {r2_man['prevalence']*100:.3f}% prevalence), edge-aware GATv2 outperforms LightGBM on AP "
-        "(0.2379 vs. 0.1993, p=0.024) and GraphSAGE beats the local MLP (0.2197 vs. 0.1938, p<0.001). Edge ablation confirms distance and elevation "
-        "attributes drive this lift (0.2356 without wind vs. 0.2232 topology-only, p<0.001; wind p=0.322), whereas LightGBM leads top-10 precision "
-        "(17.39% vs. 16.42%, p=0.012) and logistic regression leads zero-shot transfer (AP=0.2065), suggesting graph inductive value is regime-dependent.",
+        "(0.2379 vs. 0.1993, p=0.024) and GraphSAGE beats the local MLP (0.2197 vs. 0.1938, p<0.001). Ablations confirm distance and elevation "
+        "attributes drive this lift (0.2356 without wind vs. 0.2232 topology-only, p<0.001; wind p=0.322), while LightGBM leads top-10 precision "
+        "(17.39% vs. 16.42%, p=0.012) and logistic regression leads zero-shot transfer (AP=0.2065), indicating regime-dependent graph value.",
     )
     _add_para(
         doc,
