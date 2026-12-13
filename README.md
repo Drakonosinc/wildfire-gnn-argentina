@@ -13,7 +13,7 @@ Clean, modular, and reproducible empirical benchmark codebase for daily next-day
 
 ## Core Empirical Findings
 - **Sparse semi-arid regime (Córdoba/San Luis):** Tree ensembles (`XGBoost Full 35`: $\text{AP} = 0.1653$; `LightGBM Full 35`: $\text{AP} = 0.1650$, $P@10 = 4.01\%$) show no statistically significant ensemble AP difference relative to `GATv2 Full (Full 35)` ($\text{AP} = 0.1671$, $p = 0.708$, $p_{\text{Holm}} = 1.000$), surpass single-seed GATv2 ($0.1628\text{--}0.1645$ vs. $0.1588$), and run ${\sim}7.9\times$ faster on GPU XGBoost (`18.1 s` vs. `142.7 s`).
-- **Dense wetland/grassland regime (Corrientes):** Under unified 3-seed walk-forward evaluation ($24$ configurations, $B = 10{,}000$), 2-layer `GATv2 Full (Full 35)` reaches $\text{AP} = 0.2380$ ($\text{ROC-AUC} = 0.8387$), significantly outperforming depth-matched `MLP` ($0.2094$, $p_{\text{Holm}} = 0.0016$), 1-layer `GATv2` ($0.2080$, $p_{\text{Holm}} = 0.0016$), topology-only `GATv2` ($0.2233$, $p_{\text{Holm}} = 0.0016$), and R2-tuned `XGBoost` ($0.1846$, $p_{\text{Holm}} = 0.025$), whereas its global margin over R2-tuned `LightGBM` ($0.2008$, $p = 0.013$, $p_{\text{Holm}} = 0.109$) is non-significant after 16-contrast Holm adjustment. Ex-ante day-$t$ FIRMS stratification ($\ge 30$ active cells) confirms statistically significant GATv2 superiority over LightGBM ($0.3465$ vs. $0.2761$, $p_{\text{Holm}} = 0.0034$), driven jointly by static edge attributes $[d, \Delta z]$ (`GATv2 No-Wind` $0.2357$) rather than `[d]` ($0.2258$) or `[\Delta z]` ($0.2249$) alone, while `LightGBM` excels under $10\%$ positive-day training thinning ($0.2165$ vs. $0.1926$).
+- **Dense wetland/grassland regime (Corrientes):** Under unified 3-seed walk-forward evaluation ($24$ configurations, $B = 10{,}000$), 2-layer `GATv2 Full (Full 35)` reaches $\text{AP} = 0.2394$ ($\text{ROC-AUC} = 0.8412$), significantly outperforming depth-matched `MLP` ($0.2094$, $p_{\text{Holm}} = 0.0016$), 1-layer `GATv2` ($0.2080$, $p_{\text{Holm}} = 0.0016$), topology-only `GATv2` ($0.2234$, $p_{\text{Holm}} = 0.0016$), and R2-tuned `XGBoost` ($0.1846$, $p_{\text{Holm}} = 0.021$), whereas its global margin over R2-tuned `LightGBM` ($0.2008$, $p = 0.010$, $p_{\text{Holm}} = 0.087$) is non-significant after 16-contrast Holm adjustment. An exploratory *ex-ante* day-$t$ FIRMS stratification ($\ge 30$ active cells) indicates statistically significant GATv2 superiority over LightGBM ($0.3484$ vs. $0.2761$, $p_{\text{Holm}} = 0.0018$ within stratum), concentrated heavily in 2022, while joint static edge attributes $[d, \Delta z]$ (`GATv2 No-Wind` $0.2356$) drive gains over topology-only attention (`[d]` $0.2257$, `[\Delta z]` $0.2216$). Under prevalence-preserving uniform day subsampling ($-81\%$ volume, $\sim\!3.17\%$ prevalence), `GATv2 Full` ($0.1967$) leads `LightGBM` ($0.1656\text{--}0.1812$), isolating prevalence shift as the driver of LightGBM's jump under $10\%$ positive-day thinning ($0.2165$, $p_{\text{Holm}}=0.097$).
 - **Zero-shot cross-biome transfer (Region 1 $\to$ Region 2):** Standardized `Logistic Regression (Full 35)` achieves the top zero-shot AP ($0.2065$, $\text{ROC} = 0.7002$), outperforming non-linear tree and graph models under cross-biome covariate and concept shift.
 
 ## Repository Layout
@@ -31,13 +31,15 @@ paper_gnn/
 │   ├── run_q2_hardening.py          # UTC cutoffs, 4-quadrant spatial CV, Corrientes transfer & Fig 5/7/8
 │   ├── run_reviewer_hardening.py    # Corrientes 2-hop GBDT, 1-layer GATv2, ex-post strata & thinning
 │   ├── run_corrientes_v2_final.py   # Unified Corrientes v2 suite: R2-tuned GBDTs, [d]/[dz] ablations, B=10k & ex-ante strata
+│   ├── run_corrientes_v3_audit.py    # Final Corrientes v3 audit suite: unified ex-post, threshold/year splits & volume-vs-prevalence
 │   ├── replot_mese_figures.py       # Standalone MESE Arial TrueType figure generator from CSVs
 │   ├── analyze_and_plot.py          # Paired bootstrap, Platt calibration & core statistics
 │   ├── build_docx.py                # Builds Word (.docx) manuscripts directly from CSVs & figures
 │   ├── colab_master_runner.py       # Reproducible Colab T4 orchestrator (core suite)
 │   ├── colab_hardening_runner.py    # Reproducible Colab T4 orchestrator (Q2 hardening suite)
 │   ├── colab_reviewer_runner.py     # Reproducible Colab T4 orchestrator (Corrientes reviewer suite)
-│   └── colab_v2_final_runner.py     # Reproducible Colab T4 orchestrator (Corrientes v2 final suite)
+│   ├── colab_v2_final_runner.py     # Reproducible Colab T4 orchestrator (Corrientes v2 final suite)
+│   └── colab_v3_audit_runner.py     # Reproducible Colab T4 orchestrator (Corrientes v3 audit suite)
 ├── src/wildfire_gnn/
 │   ├── data.py                      # Loaders, FIRMS spatial/UTC binning, leak-free scalers & splits
 │   ├── metrics.py                   # AP, ROC-AUC, Brier, ECE, Platt/prior calibration, block bootstrap

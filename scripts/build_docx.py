@@ -129,13 +129,13 @@ def build_variant(blinded: bool, out_path: Path) -> None:
         "In Córdoba-San Luis (2022-2024), 5-seed walk-forward evaluation finds no statistically significant Average Precision "
         "(AP) difference between GBDTs with three 8-neighbor FIRMS scalars and GATv2 (XGBoost 0.1653, LightGBM 0.1650, GATv2 0.1671, "
         "p=0.708, 95% CI [-0.0084, +0.0135]), while GPU XGBoost trains 7.9x faster. "
-        "In a 2025-2026 holdout, GATv2 leads AP (0.0654 vs. 0.0545-0.0588) while GBDTs lead top-10 hits (92-93 vs. 58). In Corrientes, "
-        "2-layer GATv2 Full reaches AP=0.2380, significantly beating matched MLP (0.2094, p_Holm=0.0016), 1-layer GATv2 (0.2080, p_Holm=0.0016), "
-        "topology-only GATv2 (0.2233, p_Holm=0.0016), and R2-tuned XGBoost (0.1846, p_Holm=0.025), whereas global gains over R2-tuned LightGBM "
-        "(0.2008, p=0.013, p_Holm=0.109) and 2-hop LightGBM (0.1943, p=0.012, p_Holm=0.109) are non-significant after Holm adjustment. "
-        "Ex-ante day-t FIRMS stratification (>=30 active cells) confirms significant GATv2 superiority over LightGBM (0.3465 vs. 0.2761, p_Holm=0.0034), "
-        "driven jointly by edge type and elevation difference (0.2357 without wind), whereas LightGBM leads under 10% fire-day training thinning "
-        "(0.2165 vs. 0.1926) and logistic regression leads zero-shot transfer (0.2065).",
+        "In a 2025-2026 holdout, GATv2 leads AP (0.0654 vs. 0.0545-0.0588) while GBDTs record numerically higher top-10 hits (92-93 vs. 58). In Corrientes, "
+        "2-layer GATv2 Full reaches AP=0.2394, significantly beating matched MLP (0.2094, p_Holm=0.0016), 1-layer GATv2 (0.2080, p_Holm=0.0016), "
+        "topology-only GATv2 (0.2234, p_Holm=0.0016), and R2-tuned XGBoost (0.1846, p_Holm=0.021), whereas global gains over R2-tuned LightGBM "
+        "(0.2008, p=0.010, p_Holm=0.087) and 2-hop LightGBM (0.1943, p=0.010, p_Holm=0.087) remain non-significant after Holm adjustment. "
+        "An exploratory stratified analysis indicates GATv2 superiority over LightGBM on >=30-cell active-fire days (0.3484 vs. 0.2761, p_Holm=0.0018), "
+        "while joint static edge attributes drive gains over topology-only GATv2 (0.2356 without wind). Under prevalence-preserving volume subsampling (-81% days), "
+        "GATv2 reaches 0.1967 vs. LightGBM 0.1656-0.1812, whereas logistic regression leads zero-shot transfer (0.2065).",
     )
     _add_para(
         doc,
@@ -152,7 +152,7 @@ def build_variant(blinded: bool, out_path: Path) -> None:
         "MERRA-2-derived NASA POWER meteorology (Sparks, 2018), underpin both tabular tree ensembles (Breiman, 2001; Chen & Guestrin, 2016; Ke et al., 2017; Cilli et al., 2022) "
         "and spatial deep architectures including CNNs, Transformers, and GNNs (Hodges & Lattimer, 2019; Radke et al., 2019; Allaire et al., 2021; "
         "Bergado et al., 2021; Kondylatos et al., 2022; Huot et al., 2022; Gerard et al., 2023; Prapas et al., 2023; Kipf & Welling, 2017; "
-        "Hamilton et al., 2017; Velickovic et al., 2018; Brody et al., 2022; Rosch et al., 2024; Michail et al., 2025; Chen et al., 2026; Zhao et al., 2026). "
+        "Hamilton et al., 2017; Velickovic et al., 2018; Brody et al., 2022; Rosch et al., 2024; Michail et al., 2026; Chen et al., 2026; Zhao et al., 2026). "
         "Fairly evaluating GNNs against tabular learners on physical covariates (Grinsztajn et al., 2022; Shwartz-Ziv & Armon, 2022) requires controlling five pitfalls: "
         "unequal neighbor features, asymmetric seeds, loss/early-stopping mismatches (Elkan, 2001; Guo et al., 2017; Gneiting & Raftery, 2007), and spatial leakage "
         "(Roberts et al., 2017; Meyer et al., 2018; Ploton et al., 2020) across contrasting regimes such as Córdoba-San Luis (Argañaraz et al., 2015) and Corrientes "
@@ -190,7 +190,8 @@ def build_variant(blinded: bool, out_path: Path) -> None:
         "Core Region 1 benchmarks use 5 seeds (42, 123, 2024, 777, 999) and batch_size=16; secondary stress tests (Online Resource 1 Tables S1-S2, Figs. S1-S2) "
         "and unified Region 2 experiments (Online Resource 1 Tables S4-S6) use 3 seeds (42, 123, 2024) and batch_size=32. "
         "Probabilities are calibrated via validation Platt scaling (Platt, 1999; Gneiting & Raftery, 2007), and paired differences use 7-day moving-block bootstrapping "
-        "(Kunsch, 1989; B=1,000 in Region 1 [Holm floor <=0.016] and B=10,000 in Region 2 [Holm floor 0.0016]) reporting 95% CIs, 90% equivalence CIs, finite-sample MC p-values, and Holm-Bonferroni adjusted p_Holm. "
+        "(Kunsch, 1989; B=1,000 in Region 1 [Holm floor <=0.016] and B=10,000 in Region 2 [Holm floor 0.0016]) reporting 95% CIs, 90% equivalence CIs, finite-sample MC p-values, and Holm-Bonferroni adjusted p_Holm; "
+        "block bootstrapping resamples evaluation days over fixed ensembles without re-estimating training seed variance (3-seed Corrientes AP_seed SD ~0.0117), and 4-test Holm within exploratory strata controls error per stratum only. "
         "Generative AI tools were used during software development and manuscript preparation for boilerplate programming assistance, workflow scripting, and English language copy-editing. The author designed the study, executed and verified all experiments, audited all numerical results and references, and takes full responsibility for the content of this manuscript.",
     )
 
@@ -248,7 +249,7 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     _add_heading(doc, "4.3 Region 2 Multi-Biome Validation: Corrientes / Esteros del Iberá", level=2)
     _add_para(
         doc,
-        "Under zero-shot transfer (R1 -> R2), standardized Logistic Regression (full_35) achieves the highest AP (0.2065), edging Corrientes-trained LogReg (0.2025). Because AP is invariant to strictly monotone score rescaling while its random baseline rises with prevalence, non-linear GBDT/GNN zero-shot drops reflect covariate and concept shift rather than prior shift. Within Corrientes (2022-2024; Table 4, Fig. 6, and Online Resource 1 Tables S4-S6; B=10,000), 2-layer GATv2 Full (AP=0.2380, ROC=0.8387) significantly outperforms matched MLP (0.2094, p_Holm=0.0016), 1-layer GATv2 (0.2080, p_Holm=0.0016), topology-only GATv2 (0.2233, p_Holm=0.0016), and R2-tuned XGBoost (0.1846, p_Holm=0.025). Causal R2 val_days GBDT tuning changes AP trivially (LightGBM 0.1993 -> 0.2008, p_Holm=1.000), while global gains over R2-tuned LightGBM (p=0.013, p_Holm=0.109) and 2-hop LightGBM (0.1943, p=0.012, p_Holm=0.109) are non-significant after Holm correction. Neither [d] alone (0.2258, p_Holm=0.955) nor [dz] alone (0.2249, p_Holm=1.000) suffices; only joint [d, dz] (0.2357, p_Holm=0.014) drives lift over Topo-Only. Ex-ante day-t FIRMS stratification confirms statistically significant GATv2 superiority over R2-tuned LightGBM on >=30-cell active days (0.3465 vs. 0.2761, p_Holm=0.0034), whereas LightGBM leads under 10% positive-day training thinning (0.2165 vs. 0.1926, p_Holm=0.060).",
+        "Under zero-shot transfer (R1 -> R2), standardized Logistic Regression (full_35) achieves the highest AP (0.2065), edging Corrientes-trained LogReg (0.2025). Because AP is invariant to strictly monotone score rescaling while its random baseline rises with prevalence, non-linear GBDT/GNN zero-shot drops reflect covariate and concept shift rather than prior shift. Within Corrientes (2022-2024; Table 4, Fig. 6, and Online Resource 1 Tables S4-S6; B=10,000), 2-layer GATv2 Full (AP=0.2394, ROC=0.8412) significantly outperforms matched MLP (0.2094, p_Holm=0.0016), 1-layer GATv2 (0.2080, p_Holm=0.0016), topology-only GATv2 (0.2234, p_Holm=0.0016), and R2-tuned XGBoost (0.1846, p_Holm=0.021). Causal R2 val_days GBDT tuning changes AP trivially (LightGBM 0.1993 -> 0.2008, p_Holm=1.000), while global gains over R2-tuned LightGBM (p=0.010, p_Holm=0.087) and 2-hop LightGBM (0.1943, p_Holm=0.087) remain non-significant after Holm correction. Neither [d] alone (0.2257, p_Holm=0.910) nor [dz] alone (0.2216, p_Holm=1.000) suffices; joint [d, dz] (0.2356, p_Holm=0.0143) lifts AP over Topo-Only, though compatible with 3-seed variance. An exploratory ex-ante day-t FIRMS analysis indicates significant GATv2 superiority over R2-tuned LightGBM on >=30-cell active days (0.3484 vs. 0.2761, p_Holm=0.0018 within stratum; consistent across >=20 to >=40 cutoffs, with 70.8% of stratum positives in 2022), while on 10-29 moderate days LightGBM is numerically higher (0.1608-0.1631 vs. 0.1483, p_Holm=0.663). Under prevalence-preserving uniform subsampling (-81% volume, ~3.17% prev), GATv2 leads (0.1967 vs. LightGBM 0.1656-0.1812, p_Holm=0.647-0.827), showing that LightGBM's jump under 10% positive-day thinning (0.2165 vs. 0.1926, p_Holm=0.097) stemmed from prevalence reduction.",
     )
     _add_figure(doc, FIGS_DIR / "fig8_multi_biome_generalization.png", "Fig. 6 Region 2 (Corrientes): (a) Within-biome Walk-Forward AP (95% CI, all 24 configurations); (b) Zero-shot transfer from Region 1.")
 
@@ -277,7 +278,7 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     _add_heading(doc, "5. Discussion and Conclusions", level=1)
     _add_para(
         doc,
-        "Across two contrasting biomes (n=2, 3.84M cell-days), 2-layer edge-aware graph attention adds genuine multi-hop value over GBDTs, 1-layer GATv2, and MLPs specifically on sustained, active multi-front fire days (ex-ante >=30 active FIRMS cells, p_Holm=0.0034) when ample active-fire training volume exists, driven jointly by edge type (orthogonal vs. diagonal) and elevation difference rather than coarse MERRA-2 winds. Conversely, GBDTs with 1-hop neighbor scalars achieve equivalent or stronger performance on sparse ignitions, reduced training sample volume, and daily Top-10 alert constraints, while global Corrientes GATv2 vs. R2-tuned LightGBM differences (+0.0371) remain non-significant after 16-contrast Holm adjustment (p_Holm=0.109).",
+        "Across two contrasting biomes (n=2, 3.84M cell-days), 2-layer edge-aware graph attention adds genuine multi-hop value over 1-layer GNNs and MLPs and—according to exploratory stratified analysis—may outperform LightGBM on extreme >=30-cell active multi-front episodes (p_Holm=0.0018 within stratum, concentrated heavily in 2022) given ample training volume, while joint static edge attributes [d, dz] explain GATv2's gain over topology-only attention. Conversely, GBDTs remain equal or numerically higher on sparse/moderate regimes, prevalence-reduced thinning, and Top-10 alert counts (numerically higher for GBDTs, though non-significant after Holm in Corrientes [p_Holm=0.446-0.869] and untested in OOT 2025-2026), while global Corrientes GATv2 vs. R2-tuned LightGBM margins (+0.0385) are non-significant after 16-contrast Holm adjustment (p_Holm=0.087).",
     )
 
     _add_heading(doc, "Statements and Declarations", level=1)
