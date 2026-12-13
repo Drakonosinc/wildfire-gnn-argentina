@@ -203,6 +203,8 @@ def build_neural_model(arch: str, in_channels: int, gnn_hp: dict) -> nn.Module:
         return WildfireGraphSAGE(in_channels, hidden, n_layers, dropout)
     if arch == "gatv2_full":
         return WildfireGATv2(in_channels, hidden, heads, n_layers, dropout, edge_dim=3)
+    if arch == "gatv2_1layer":
+        return WildfireGATv2(in_channels, hidden, heads, 1, dropout, edge_dim=3)
     if arch == "gatv2_nowind":
         return WildfireGATv2(in_channels, hidden, heads, n_layers, dropout, edge_dim=2)
     if arch == "gatv2_noedge_attr":

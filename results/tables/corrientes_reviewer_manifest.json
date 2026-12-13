@@ -1,0 +1,100 @@
+{
+  "corrientes_dataset": {
+    "region_name": "Corrientes (Esteros del Ibera)",
+    "bbox": [
+      -59.0,
+      -30.0,
+      -56.0,
+      -26.5
+    ],
+    "n_days": 2549,
+    "n_nodes": 625,
+    "n_edges": 4704,
+    "input_date_min": "2018-01-08",
+    "input_date_max": "2024-12-30",
+    "target_date_min": "2018-01-09",
+    "target_date_max": "2024-12-31",
+    "total_positives": 44809,
+    "prevalence": 0.02812648097293056,
+    "firms_stats": {
+      "source_rows_total": 244081,
+      "panel_matched_detections": 243319,
+      "active_cell_days": 56977,
+      "neighbor_active_cell_days": 253168,
+      "firms_feature_names": [
+        "firms_active_t",
+        "firms_detection_count_log1p_t",
+        "firms_frp_sum_log1p_t",
+        "firms_frp_max_log1p_t",
+        "firms_modis_count_log1p_t",
+        "firms_viirs_count_log1p_t",
+        "firms_confidence_mean_t",
+        "firms_neighbor_active_cells_t",
+        "firms_neighbor_detection_count_log1p_t",
+        "firms_neighbor_frp_sum_log1p_t"
+      ]
+    }
+  },
+  "is_imputed_fraction_r2": 0.0,
+  "is_imputed_cell_days_r2": 0,
+  "eval_pooled_days": 1096,
+  "eval_pooled_positives": 15846,
+  "eval_pooled_prevalence": 0.02313284671532847,
+  "activity_strata_summary": [
+    {
+      "stratum": "sparse_1_to_5",
+      "n_days": 346,
+      "positives": 866,
+      "prevalence": 0.004004624277456647
+    },
+    {
+      "stratum": "moderate_6_to_19",
+      "n_days": 321,
+      "positives": 3564,
+      "prevalence": 0.01776448598130841
+    },
+    {
+      "stratum": "high_ge_20",
+      "n_days": 210,
+      "positives": 11416,
+      "prevalence": 0.08697904761904762
+    }
+  ],
+  "thinning_fold_stats": [
+    {
+      "fold_year": 2022,
+      "raw_train_days": 1273,
+      "raw_pos_days": 1148,
+      "raw_train_positives": 25061,
+      "raw_train_prevalence": 0.031498507462686565,
+      "thinned_train_days": 240,
+      "thinned_pos_days": 115,
+      "thinned_train_positives": 2764,
+      "thinned_train_prevalence": 0.018426666666666668
+    },
+    {
+      "fold_year": 2023,
+      "raw_train_days": 1638,
+      "raw_pos_days": 1477,
+      "raw_train_positives": 35714,
+      "raw_train_prevalence": 0.034885470085470084,
+      "thinned_train_days": 309,
+      "thinned_pos_days": 148,
+      "thinned_train_positives": 3076,
+      "thinned_train_prevalence": 0.015927508090614887
+    },
+    {
+      "fold_year": 2024,
+      "raw_train_days": 2003,
+      "raw_pos_days": 1814,
+      "raw_train_positives": 40778,
+      "raw_train_prevalence": 0.0325735396904643,
+      "thinned_train_days": 370,
+      "thinned_pos_days": 181,
+      "thinned_train_positives": 3974,
+      "thinned_train_prevalence": 0.017184864864864865
+    }
+  ],
+  "mean_raw_train_prevalence": 0.032985839079540315,
+  "mean_thinned_train_prevalence": 0.01717967987404881
+}

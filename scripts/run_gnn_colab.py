@@ -119,7 +119,7 @@ def prepare_fold_tensors(
 
 
 def _slice_edge_attr(EA_full: torch.Tensor, arch: str) -> torch.Tensor | None:
-    if arch == "gatv2_full":
+    if arch in ("gatv2_full", "gatv2_1layer"):
         return EA_full
     if arch == "gatv2_nowind":
         return EA_full[:, :, [0, 2]]
