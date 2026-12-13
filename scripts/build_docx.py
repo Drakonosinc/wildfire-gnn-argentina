@@ -69,8 +69,15 @@ def _add_figure(doc: Document, img_path: Path, caption: str) -> None:
     rc.font.size = Pt(9.0)
 
 
-def _fmt_p(val: float) -> str:
-    return "<0.001" if float(val) == 0.0 else f"{float(val):.3f}"
+def _fmt_p(val: float, bound_mode: bool = False) -> str:
+    v = float(val)
+    if v == 0.0:
+        return "<=0.001" if not bound_mode else "<=0.016"
+    if v <= 0.00105:
+        return "<=0.001"
+    if abs(v - 0.015984) < 0.001:
+        return "<=0.016"
+    return f"{v:.3f}"
 
 
 def build_variant(blinded: bool, out_path: Path) -> None:
@@ -88,6 +95,11 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     normal_style = doc.styles["Normal"]
     normal_style.font.name = "Calibri"
     normal_style.font.size = Pt(10.5)
+    doc.core_properties.author = "" if blinded else "Esteban Matías Cancino"
+    doc.core_properties.last_modified_by = "" if blinded else "Esteban Matías Cancino"
+    doc.core_properties.comments = ""
+    doc.core_properties.keywords = ""
+    doc.core_properties.category = ""
 
     tp = doc.add_paragraph()
     tp.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -112,17 +124,18 @@ def build_variant(blinded: bool, out_path: Path) -> None:
         doc,
         "Graph Neural Networks (GNNs) are increasingly explored for daily wildfire forecasting, yet benchmarks rarely isolate whether gains over "
         "gradient-boosted decision trees (GBDTs) stem from message passing or engineered spatial features. We evaluate 19 configurations in "
-        "semi-arid Córdoba-San Luis (3,594 days; 0.257% prevalence) and 20 in Corrientes wetlands "
-        f"({r2_man['n_days']:,} days; {r2_man['prevalence']*100:.3f}% prevalence) for next-day (t -> t+1) MCD64A1 burn prediction using NASA FIRMS, "
-        "NASA POWER meteorology, and elevation. In Córdoba-San Luis (2022-2024), 5-seed walk-forward evaluation finds no significant Average Precision "
-        "(AP) difference between GBDTs with three 8-neighbor FIRMS scalars and edge-aware GATv2 (XGBoost 0.1653, LightGBM 0.1650, GATv2 0.1671, "
-        "p=0.708, 95% CI [-0.0084, +0.0135]; single-seed GBDTs 0.1628-0.1645 vs. 0.1588), while GPU XGBoost trains ~8x faster (18.1 vs. 142.7 s). "
-        "In a 2025-2026 holdout, GATv2 leads global AP (0.0654 vs. 0.0545-0.0588) while GBDTs lead top-10 hits (92-93 vs. 58). In Corrientes, "
-        "2-layer GATv2 Full reaches AP=0.2394, outperforming matched MLP (0.2094, p_Holm<0.001), 1-layer GATv2 (0.2080, p_Holm<0.001), topology-only GATv2 "
-        "(0.2232, p_Holm<0.001), LightGBM (0.1993, p=0.020, p_Holm=0.060), and 2-hop LightGBM (0.1943, p=0.010, p_Holm=0.050). Edge ablations confirm "
-        "orthogonal/diagonal edge type and elevation difference (0.2356 without wind) drive gains on "
-        "high-activity fronts (>=20 cells: 0.3515 vs. 0.2937), whereas LightGBM retains higher top-10 precision "
-        "(17.39% vs. 16.67%), outperforms under 10% fire-day training thinning (0.2165 vs. 0.1926), and logistic regression leads zero-shot transfer (0.2065).",
+        "semi-arid Córdoba-San Luis (3,594 days; 0.257% prevalence) and 24 in Corrientes wetlands "
+        f"({r2_man['n_days']:,} days; {r2_man['prevalence']*100:.3f}% prevalence) for next-day (t -> t+1) MCD64A1 burn prediction. "
+        "In Córdoba-San Luis (2022-2024), 5-seed walk-forward evaluation finds no statistically significant Average Precision "
+        "(AP) difference between GBDTs with three 8-neighbor FIRMS scalars and GATv2 (XGBoost 0.1653, LightGBM 0.1650, GATv2 0.1671, "
+        "p=0.708, 95% CI [-0.0084, +0.0135]), while GPU XGBoost trains 7.9x faster. "
+        "In a 2025-2026 holdout, GATv2 leads AP (0.0654 vs. 0.0545-0.0588) while GBDTs lead top-10 hits (92-93 vs. 58). In Corrientes, "
+        "2-layer GATv2 Full reaches AP=0.2380, significantly beating matched MLP (0.2094, p_Holm=0.0016), 1-layer GATv2 (0.2080, p_Holm=0.0016), "
+        "topology-only GATv2 (0.2233, p_Holm=0.0016), and R2-tuned XGBoost (0.1846, p_Holm=0.025), whereas global gains over R2-tuned LightGBM "
+        "(0.2008, p=0.013, p_Holm=0.109) and 2-hop LightGBM (0.1943, p=0.012, p_Holm=0.109) are non-significant after Holm adjustment. "
+        "Ex-ante day-t FIRMS stratification (>=30 active cells) confirms significant GATv2 superiority over LightGBM (0.3465 vs. 0.2761, p_Holm=0.0034), "
+        "driven jointly by edge type and elevation difference (0.2357 without wind), whereas LightGBM leads under 10% fire-day training thinning "
+        "(0.2165 vs. 0.1926) and logistic regression leads zero-shot transfer (0.2065).",
     )
     _add_para(
         doc,
@@ -170,11 +183,15 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     _add_heading(doc, "3. Methodology and Experimental Controls", level=1)
     _add_para(
         doc,
-        "Under a matched multi-seed protocol, we compare FIRMS heuristic, L2 logistic regression, unweighted logloss-stopped LightGBM (CPU) and XGBoost (T4 GPU) with preliminary Region 1 hyperparameters transferred frozen to Region 2 without retuning, "
-        "a matched 2-layer MLP, GCN, GraphSAGE, a 1-layer GATv2 control, and 2-layer weighted-BCE AP-stopped GATv2 edge ablations (topology-only, no-wind, and full 3D edges) trained with AdamW (Loshchilov & Hutter, 2019). "
-        "Core Region 1 benchmarks use 5 seeds (42, 123, 2024, 777, 999) and batch_size=16; secondary stress tests (Online Resource Tables S1-S2, Figs. S1-S2) and unified Region 2 experiments (Online Resource Tables S3-S4) use 3 seeds (42, 123, 2024) and batch_size=32. "
-        "Probabilities are calibrated via validation Platt scaling (Platt, 1999; Gneiting & Raftery, 2007), and paired differences use 7-day moving-block bootstrapping (Kunsch, 1989; B=1,000) reporting 95% CIs, 90% equivalence CIs, raw p-values, and Holm-Bonferroni adjusted p_Holm. "
-        "Generative AI tools were used during software development and manuscript preparation solely for boilerplate scripting assistance and English copy-editing; all experimental designs, executions, statistical checks, and scientific claims were independently verified by the author.",
+        "Under a matched multi-seed protocol, we compare FIRMS heuristic, L2 logistic regression, unweighted logloss-stopped LightGBM (CPU) and XGBoost (T4 GPU) "
+        "(evaluated under both frozen Region 1 hyperparameters and causal per-fold R2 validation-AP tuning), "
+        "a matched 2-layer MLP, GCN, GraphSAGE, a 1-layer GATv2 control, and 2-layer weighted-BCE AP-stopped GATv2 edge ablations "
+        "(topology-only, distance-only [d], elevation-only [dz], no-wind [d, dz], and full 3D edges) trained with AdamW (Loshchilov & Hutter, 2019). "
+        "Core Region 1 benchmarks use 5 seeds (42, 123, 2024, 777, 999) and batch_size=16; secondary stress tests (Online Resource 1 Tables S1-S2, Figs. S1-S2) "
+        "and unified Region 2 experiments (Online Resource 1 Tables S4-S6) use 3 seeds (42, 123, 2024) and batch_size=32. "
+        "Probabilities are calibrated via validation Platt scaling (Platt, 1999; Gneiting & Raftery, 2007), and paired differences use 7-day moving-block bootstrapping "
+        "(Kunsch, 1989; B=1,000 in Region 1 [Holm floor <=0.016] and B=10,000 in Region 2 [Holm floor 0.0016]) reporting 95% CIs, 90% equivalence CIs, finite-sample MC p-values, and Holm-Bonferroni adjusted p_Holm. "
+        "Generative AI tools were used during software development and manuscript preparation for boilerplate programming assistance, workflow scripting, and English language copy-editing. The author designed the study, executed and verified all experiments, audited all numerical results and references, and takes full responsibility for the content of this manuscript.",
     )
 
     _add_heading(doc, "4. Results", level=1)
@@ -205,10 +222,10 @@ def build_variant(blinded: bool, out_path: Path) -> None:
         [
             f"{row['model_a']} vs. {row['model_b']}",
             f"{row['delta_ap']:+.4f} [{row['delta_ap_ci_low']:+.4f}, {row['delta_ap_ci_high']:+.4f}]",
-            _fmt_p(row["p_value_ap"]),
-            _fmt_p(row.get("p_value_ap_holm", row["p_value_ap"])),
+            _fmt_p(row.get("p_value_ap_mc_bound", row["p_value_ap"])),
+            _fmt_p(row.get("p_value_ap_holm_bound", row.get("p_value_ap_holm", row["p_value_ap"])), bound_mode=True),
             f"{row['delta_p_at_10']:+.4f}",
-            f"{_fmt_p(row['p_value_p_at_10'])} / {_fmt_p(row.get('p_value_p_at_10_holm', row['p_value_p_at_10']))}",
+            f"{_fmt_p(row.get('p_value_p_at_10_mc_bound', row['p_value_p_at_10']))} / {_fmt_p(row.get('p_value_p_at_10_holm_bound', row.get('p_value_p_at_10_holm', row['p_value_p_at_10'])), bound_mode=True)}",
         ]
         for _, row in boot1_df.iterrows()
     ]
@@ -231,9 +248,9 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     _add_heading(doc, "4.3 Region 2 Multi-Biome Validation: Corrientes / Esteros del Iberá", level=2)
     _add_para(
         doc,
-        "Under zero-shot transfer (R1 -> R2), standardized Logistic Regression (full_35) achieves the highest AP (0.2065), edging Corrientes-trained LogReg (0.2025). Because AP depends strictly on rank ordering rather than base rate, non-linear GBDT/GNN zero-shot drops reflect covariate and concept shift rather than prior shift alone. Within Corrientes (2022-2024; Table 4, Fig. 6, and Online Resource Tables S3-S4), 2-layer GATv2 Full (AP=0.2394, ROC=0.8405) beats matched MLP (0.2094, p_Holm<0.001), 1-layer GATv2 (0.2080, p_Holm<0.001), topology-only GATv2 (0.2232, p_Holm<0.001), LightGBM (0.1993, p=0.020, p_Holm=0.060), and 2-hop LightGBM (0.1943, p=0.010, p_Holm=0.050). Edge ablations confirm edge type and elevation difference (No-Wind 0.2356 vs. Topo-Only 0.2232, p_Holm<0.001) drive gains on high-activity fronts (>=20 cells: 0.3515 vs. LightGBM 0.2937), whereas LightGBM retains higher Top-10 precision (17.39% vs. 16.67%) and outperforms under 10% positive-day training thinning (0.2165 vs. 0.1926).",
+        "Under zero-shot transfer (R1 -> R2), standardized Logistic Regression (full_35) achieves the highest AP (0.2065), edging Corrientes-trained LogReg (0.2025). Because AP is invariant to strictly monotone score rescaling while its random baseline rises with prevalence, non-linear GBDT/GNN zero-shot drops reflect covariate and concept shift rather than prior shift. Within Corrientes (2022-2024; Table 4, Fig. 6, and Online Resource 1 Tables S4-S6; B=10,000), 2-layer GATv2 Full (AP=0.2380, ROC=0.8387) significantly outperforms matched MLP (0.2094, p_Holm=0.0016), 1-layer GATv2 (0.2080, p_Holm=0.0016), topology-only GATv2 (0.2233, p_Holm=0.0016), and R2-tuned XGBoost (0.1846, p_Holm=0.025). Causal R2 val_days GBDT tuning changes AP trivially (LightGBM 0.1993 -> 0.2008, p_Holm=1.000), while global gains over R2-tuned LightGBM (p=0.013, p_Holm=0.109) and 2-hop LightGBM (0.1943, p=0.012, p_Holm=0.109) are non-significant after Holm correction. Neither [d] alone (0.2258, p_Holm=0.955) nor [dz] alone (0.2249, p_Holm=1.000) suffices; only joint [d, dz] (0.2357, p_Holm=0.014) drives lift over Topo-Only. Ex-ante day-t FIRMS stratification confirms statistically significant GATv2 superiority over R2-tuned LightGBM on >=30-cell active days (0.3465 vs. 0.2761, p_Holm=0.0034), whereas LightGBM leads under 10% positive-day training thinning (0.2165 vs. 0.1926, p_Holm=0.060).",
     )
-    _add_figure(doc, FIGS_DIR / "fig8_multi_biome_generalization.png", "Fig. 6 Region 2 (Corrientes): (a) Within-biome Walk-Forward AP (95% CI, all 20 configurations); (b) Zero-shot transfer from Region 1.")
+    _add_figure(doc, FIGS_DIR / "fig8_multi_biome_generalization.png", "Fig. 6 Region 2 (Corrientes): (a) Within-biome Walk-Forward AP (95% CI, all 24 configurations); (b) Zero-shot transfer from Region 1.")
 
     zs_map = zs_df.set_index("model").to_dict(orient="index")
     r2_rows = []
@@ -260,7 +277,7 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     _add_heading(doc, "5. Discussion and Conclusions", level=1)
     _add_para(
         doc,
-        "Across two contrasting biomes (n=2, 3.84M cell-days), 2-layer edge-aware graph attention adds genuine multi-hop value over GBDTs, 1-layer GATv2, and MLPs on sustained multi-cell fire fronts (>=20 cells) when ample fire-day sample volume exists, driven by edge type (orthogonal vs. diagonal) and elevation difference rather than coarse MERRA-2 winds. Conversely, GBDTs with 1-hop neighbor scalars achieve equivalent or stronger performance on sparse ignitions, reduced training sample volume, and daily Top-10 alert constraints, while avoiding cross-biome tree over-regularization remains important future work alongside Fire Weather Index baselines and Corrientes pastoral burning separation.",
+        "Across two contrasting biomes (n=2, 3.84M cell-days), 2-layer edge-aware graph attention adds genuine multi-hop value over GBDTs, 1-layer GATv2, and MLPs specifically on sustained, active multi-front fire days (ex-ante >=30 active FIRMS cells, p_Holm=0.0034) when ample active-fire training volume exists, driven jointly by edge type (orthogonal vs. diagonal) and elevation difference rather than coarse MERRA-2 winds. Conversely, GBDTs with 1-hop neighbor scalars achieve equivalent or stronger performance on sparse ignitions, reduced training sample volume, and daily Top-10 alert constraints, while global Corrientes GATv2 vs. R2-tuned LightGBM differences (+0.0371) remain non-significant after 16-contrast Holm adjustment (p_Holm=0.109).",
     )
 
     _add_heading(doc, "Statements and Declarations", level=1)
@@ -270,14 +287,14 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     _add_para(doc, "All datasets derive from public NASA FIRMS, NASA MODIS MCD64A1, NASA POWER, and NASADEM Planetary Computer STAC archives.", bold_prefix="Data Availability: ")
     _add_para(
         doc,
-        "An anonymized archive of the reproducible source code, configurations, and processed benchmark tables is provided as Supplementary Material for double-anonymous peer review and will be archived publicly upon acceptance."
+        "An anonymized archive of the reproducible source code, configurations, and processed benchmark tables is provided as Online Resource 2 (ESM_2.zip) for double-anonymous peer review and will be archived publicly upon acceptance."
         if blinded
-        else "Reproducible source code is hosted at https://github.com/Drakonosinc/wildfire-gnn-argentina.",
+        else "Reproducible source code is hosted at https://github.com/Drakonosinc/wildfire-gnn-argentina and archived in Online Resource 2 (ESM_2.zip).",
         bold_prefix="Code Availability: ",
     )
     _add_para(
         doc,
-        "Generative AI tools were used during manuscript preparation for programming assistance, workflow scripting, and English language editing. The author designed the study, executed and verified all experiments, audited all numerical results and references, and takes full responsibility for the content of this manuscript.",
+        "Generative AI tools were used during software development and manuscript preparation for boilerplate programming assistance, workflow scripting, and English language copy-editing. The author designed the study, executed and verified all experiments, audited all numerical results and references, and takes full responsibility for the content of this manuscript.",
         bold_prefix="Use of Generative AI: ",
     )
     if not blinded:

@@ -123,6 +123,10 @@ def _slice_edge_attr(EA_full: torch.Tensor, arch: str) -> torch.Tensor | None:
         return EA_full
     if arch == "gatv2_nowind":
         return EA_full[:, :, [0, 2]]
+    if arch == "gatv2_dist_only":
+        return EA_full[:, :, [0]]
+    if arch == "gatv2_elev_only":
+        return EA_full[:, :, [2]]
     return None
 
 

@@ -39,9 +39,11 @@ DISPLAY_NAMES = {
     "lightgbm_base_25": "LightGBM (Base 25)",
     "lightgbm_local_32": "LightGBM (Local 32)",
     "lightgbm_full_35": "LightGBM (Full 35)",
+    "lightgbm_r2_tuned": "LightGBM (Full 35, R2-Tuned)",
     "lightgbm_full_38_2hop": "LightGBM (Full 35 + 2-Hop)",
     "xgboost_local_32": "XGBoost (Local 32)",
     "xgboost_full_35": "XGBoost (Full 35)",
+    "xgboost_r2_tuned": "XGBoost (Full 35, R2-Tuned)",
     "xgboost_full_38_2hop": "XGBoost (Full 35 + 2-Hop)",
     "mlp:local_32": "MLP (Local 32)",
     "mlp:full_35": "MLP (Full 35)",
@@ -52,6 +54,8 @@ DISPLAY_NAMES = {
     "gatv2_1layer:full_35": "GATv2 1-Layer (Full 35)",
     "gatv2_noedge_attr:local_32": "GATv2 Topo-Only (Local 32)",
     "gatv2_noedge_attr:full_35": "GATv2 Topo-Only (Full 35)",
+    "gatv2_dist_only:full_35": "GATv2 Dist-Only [d] (Full 35)",
+    "gatv2_elev_only:full_35": "GATv2 Elev-Only [dz] (Full 35)",
     "gatv2_nowind:local_32": "GATv2 No-Wind (Local 32)",
     "gatv2_nowind:full_35": "GATv2 No-Wind (Full 35)",
     "gatv2_full:local_32": "GATv2 Full (Local 32)",
@@ -409,11 +413,11 @@ def plot_fig7(tables_dir: Path, figs_dir: Path) -> None:
 
 
 def plot_fig8(tables_dir: Path, figs_dir: Path) -> None:
-    """Corrientes multi-biome Walk-Forward (all 20 unified rows) & Zero-Shot transfer (Main Text Fig. 6)."""
+    """Corrientes multi-biome Walk-Forward (all 24 unified rows) & Zero-Shot transfer (Main Text Fig. 6)."""
     wf2_df = pd.read_csv(tables_dir / "corrientes_walkforward_summary.csv")
     zs_df = pd.read_csv(tables_dir / "cross_biome_zeroshot_summary.csv")
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.6, 6.4))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.2, 7.2))
     wf_s = wf2_df.sort_values("ap_ensemble", ascending=True).reset_index(drop=True)
     reg_c = {
         "base_25": "#7f8c8d",
@@ -421,19 +425,27 @@ def plot_fig8(tables_dir: Path, figs_dir: Path) -> None:
         "full_35": "#1b4f72",
         "full_38": "#117864",
     }
-    c_wf = [reg_c.get(r, "#555555") for r in wf_s["regime"]]
+    c_wf = [
+        "#6c3483" if m in ("lightgbm_r2_tuned", "xgboost_r2_tuned") else reg_c.get(r, "#555555")
+        for m, r in zip(wf_s["model"], wf_s["regime"])
+    ]
     y1 = np.arange(len(wf_s))
     xlo = np.maximum(0.0, wf_s["ap_ensemble"] - wf_s["ap_ci95_low"])
     xhi = np.maximum(0.0, wf_s["ap_ci95_high"] - wf_s["ap_ensemble"])
     ax1.barh(y1, wf_s["ap_ensemble"], xerr=[xlo, xhi], capsize=2.2, color=c_wf, height=0.70, error_kw={"elinewidth": 0.9})
+    r2_overrides = {
+        "lightgbm_full_35": "LightGBM (Full 35, R1 HPs)",
+        "xgboost_full_35": "XGBoost (Full 35, R1 HPs)",
+        "gatv2_nowind:full_35": "GATv2 No-Wind [d, dz] (Full 35)",
+    }
     ax1.set_yticks(y1)
-    ax1.set_yticklabels(wf_s["display_name"], fontsize=8.2)
+    ax1.set_yticklabels([r2_overrides.get(m, DISPLAY_NAMES.get(m, d)) for m, d in zip(wf_s["model"], wf_s["display_name"])], fontsize=8.1)
     ax1.set_xlabel("Pooled Average Precision (95% CI)")
     ax1.set_title("(a) Region 2 (Corrientes) Within-Biome Walk-Forward")
     ax1.grid(axis="x", linestyle="--", alpha=0.35)
     for i, (val, hi) in enumerate(zip(wf_s["ap_ensemble"], wf_s["ap_ci95_high"])):
         ax1.text(hi + 0.003, i, f"{val:.4f}", va="center", fontsize=8.0)
-    ax1.set_xlim(0, max(wf_s["ap_ci95_high"]) * 1.22)
+    ax1.set_xlim(0, max(wf_s["ap_ci95_high"]) * 1.24)
 
     zs_s = zs_df.sort_values("ap_ensemble", ascending=True).reset_index(drop=True)
     y2 = np.arange(len(zs_s))
@@ -452,11 +464,12 @@ def plot_fig8(tables_dir: Path, figs_dir: Path) -> None:
         handles=[
             Patch(facecolor="#7f8c8d", label="Base 25 (Climate + Terrain)"),
             Patch(facecolor="#2980b9", label="Local 32 (+ Own FIRMS)"),
-            Patch(facecolor="#1b4f72", label="Full 35 (+ 1-Hop Neighbor FIRMS)"),
-            Patch(facecolor="#117864", label="Full 35 + 2-Hop (+ 2-Hop Ring FIRMS)"),
+            Patch(facecolor="#1b4f72", label="Full 35 (+ 1-Hop FIRMS)"),
+            Patch(facecolor="#117864", label="Full 38 (+ 2-Hop Ring)"),
+            Patch(facecolor="#6c3483", label="Full 35 (R2-Tuned GBDT)"),
         ],
         loc="upper center",
-        ncol=2,
+        ncol=3,
         frameon=False,
         bbox_to_anchor=(0.54, 1.05),
     )

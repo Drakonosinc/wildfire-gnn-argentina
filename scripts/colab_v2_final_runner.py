@@ -1,0 +1,76 @@
+"""Colab T4 orchestrator for Corrientes v2 final reviewer-response experiments."""
+
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+
+def run(cmd: list[str], cwd: Path | None = None) -> None:
+    print(f"\n>>> RUN: {' '.join(cmd)}", flush=True)
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+    rc = proc.wait()
+    if rc != 0:
+        raise RuntimeError(f"Command failed with exit code {rc}: {' '.join(cmd)}")
+
+
+def main() -> None:
+    work_dir = Path("/content/paper_gnn")
+    zip_in = Path("/content/paper_gnn_v2_final_code.zip")
+    zip_out = Path("/content/paper_gnn_v2_final_results.zip")
+
+    run(["nvidia-smi"])
+    if work_dir.exists():
+        shutil.rmtree(work_dir)
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    with zipfile.ZipFile(zip_in, "r") as zf:
+        zf.extractall(work_dir)
+    print(f"Extracted {zip_in} -> {work_dir}", flush=True)
+
+    run(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "-q",
+            "torch_geometric",
+            "lightgbm",
+            "xgboost",
+            "pyyaml",
+            "pystac-client",
+            "planetary-computer",
+            "rasterio",
+        ]
+    )
+
+    run([sys.executable, "-u", "scripts/run_corrientes_v2_final.py"], cwd=work_dir)
+
+    with zipfile.ZipFile(zip_out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        tables_p = work_dir / "results" / "tables"
+        if tables_p.exists():
+            for f in tables_p.rglob("*"):
+                if f.is_file():
+                    zf.write(f, f.relative_to(work_dir))
+
+    print(f"\nPackaged v2 final results to {zip_out} ({zip_out.stat().st_size / 1024:.1f} KiB)", flush=True)
+
+
+if __name__ == "__main__":
+    main()

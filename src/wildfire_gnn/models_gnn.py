@@ -207,6 +207,8 @@ def build_neural_model(arch: str, in_channels: int, gnn_hp: dict) -> nn.Module:
         return WildfireGATv2(in_channels, hidden, heads, 1, dropout, edge_dim=3)
     if arch == "gatv2_nowind":
         return WildfireGATv2(in_channels, hidden, heads, n_layers, dropout, edge_dim=2)
+    if arch in ("gatv2_dist_only", "gatv2_elev_only"):
+        return WildfireGATv2(in_channels, hidden, heads, n_layers, dropout, edge_dim=1)
     if arch == "gatv2_noedge_attr":
         return WildfireGATv2(in_channels, hidden, heads, n_layers, dropout, edge_dim=None)
     raise ValueError(f"Unknown neural architecture: {arch}")
