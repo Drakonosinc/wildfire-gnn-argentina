@@ -173,6 +173,18 @@ def build_variant(blinded: bool, out_path: Path) -> None:
             ["Matched FIRMS detections", "65,166", f"{r2_man['firms_stats']['panel_matched_detections']:,}"],
         ],
     )
+    _add_table(
+        doc,
+        "Table 2. Nested feature regimes evaluated across Region 1 and Region 2.",
+        ["Block", "Count", "Variables"],
+        [
+            ["Meteorology & Lags (base_25)", "20", "temperature_2m_C, relative_humidity_2m_pct, precipitation_mm, wind_u_model, wind_v_model at day t and lags t-1, t-3, t-7."],
+            ["Terrain & Seasonality (base_25)", "5", "elevation_m, slope_deg, is_imputed (0% imputed in R1 & R2), doy_sin, doy_cos."],
+            ["Own-Cell FIRMS (local_32)", "7", "firms_active_t, firms_detection_count_log1p_t, firms_frp_sum_log1p_t, firms_frp_max_log1p_t, firms_modis_count_log1p_t, firms_viirs_count_log1p_t, firms_confidence_mean_t."],
+            ["1-Hop Neighbor FIRMS (full_35)", "3", "firms_neighbor_active_cells_t, firms_neighbor_detection_count_log1p_t, firms_neighbor_frp_sum_log1p_t."],
+            ["2-Hop Ring FIRMS (full_38, R2)", "3", "firms_2hop_active_cells_t, firms_2hop_detection_count_log1p_t, firms_2hop_frp_sum_log1p_t."],
+        ],
+    )
     _add_para(
         doc,
         "Node covariates are nested across base_25 (20 lagged meteorology variables, elevation, slope, schema gap flag is_imputed [0% imputed in both Region 1 and Region 2, leaving 24 effective covariates in base_25], "
@@ -212,7 +224,7 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     ]
     _add_table(
         doc,
-        "Table 2. Region 1 pooled Walk-Forward summary (2022-2024; 5 seeds except heuristic/LogReg; neural batch_size=16).",
+        "Table 3. Region 1 pooled Walk-Forward summary (2022-2024; 5 seeds except heuristic/LogReg; neural batch_size=16).",
         ["Model", "Regime", "AP Seed (Mean+/-SD)", "AP Ens.", "ROC-AUC", "P@10", "ECE Raw / Platt", "Time (s)"],
         r1_rows,
     )
@@ -232,7 +244,7 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     ]
     _add_table(
         doc,
-        "Table 3. Region 1 paired 7-day moving-block bootstrap tests (B=1,000) with 16-test Holm-Bonferroni correction.",
+        "Table 4. Region 1 paired 7-day moving-block bootstrap tests (B=1,000) with 16-test Holm-Bonferroni correction.",
         ["Comparison (A vs. B)", "Delta AP [95% CI]", "p (AP)", "p_Holm (AP)", "Delta P@10", "p / p_Holm (P@10)"],
         b1_rows,
     )
@@ -249,7 +261,7 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     _add_heading(doc, "4.3 Region 2 Multi-Biome Validation: Corrientes / Esteros del Iberá", level=2)
     _add_para(
         doc,
-        "Under zero-shot transfer (R1 -> R2), standardized Logistic Regression (full_35) achieves the highest AP (0.2065), edging Corrientes-trained LogReg (0.2025). Because AP is invariant to strictly monotone score rescaling while its random baseline rises with prevalence, non-linear GBDT/GNN zero-shot drops reflect covariate and concept shift rather than prior shift. Within Corrientes (2022-2024; Table 4, Fig. 6, and Online Resource 1 Tables S4-S6; B=10,000), 2-layer GATv2 Full (AP=0.2394, ROC=0.8412) significantly outperforms (day-level bootstrap) matched MLP (0.2094, p_Holm=0.0016), 1-layer GATv2 (0.2080, p_Holm=0.0016), topology-only GATv2 (0.2234, p_Holm=0.0016), and R2-tuned XGBoost (0.1846, p_Holm=0.021). Causal R2 val_days GBDT tuning changes AP trivially (LightGBM 0.1993 -> 0.2008, p_Holm=1.000), while global gains over R2-tuned LightGBM (p=0.010, p_Holm=0.087) and 2-hop LightGBM (0.1943, p_Holm=0.087) remain non-significant after Holm correction. Neither [d] alone (0.2257, p_Holm=0.910) nor [dz] alone (0.2216, p_Holm=1.000) suffices; joint [d, dz] (0.2356, p_Holm=0.0143) lifts AP over Topo-Only, though compatible with 3-seed variance. An exploratory ex-ante day-t FIRMS analysis suggests GATv2 superiority over R2-tuned LightGBM on >=30-cell active days (0.3484 vs. 0.2761; within-stratum p_Holm=0.0018; consistent across >=20 to >=40 cutoffs, with 71% of stratum positives in 2022), while on 10-29 moderate days LightGBM is numerically higher (0.1608-0.1631 vs. 0.1483, p_Holm=0.663). Under prevalence-preserving uniform subsampling (-81% volume, ~3.17% prev), GATv2 (0.1967) and LightGBM (0.1656-0.1812) do not differ significantly (p_Holm=0.647-0.827), which is consistent with LightGBM's jump under 10% positive-day thinning (0.2165 vs. 0.1926, p_Holm=0.097) arising from altered prevalence and quiet-day mix (~10% -> ~52% zero-fire days in Fold 2022).",
+        "Under zero-shot transfer (R1 -> R2), standardized Logistic Regression (full_35) achieves the highest AP (0.2065), edging Corrientes-trained LogReg (0.2025). Because AP is invariant to strictly monotone score rescaling while its random baseline rises with prevalence, non-linear GBDT/GNN zero-shot drops reflect covariate and concept shift rather than prior shift. Within Corrientes (2022-2024; Table 5, Fig. 6, and Online Resource 1 Tables S4-S6; B=10,000), 2-layer GATv2 Full (AP=0.2394, ROC=0.8412) significantly outperforms (day-level bootstrap) matched MLP (0.2094, p_Holm=0.0016), 1-layer GATv2 (0.2080, p_Holm=0.0016), topology-only GATv2 (0.2234, p_Holm=0.0016), and R2-tuned XGBoost (0.1846, p_Holm=0.021). Causal R2 val_days GBDT tuning changes AP trivially (LightGBM 0.1993 -> 0.2008, p_Holm=1.000), while global gains over R2-tuned LightGBM (p=0.010, p_Holm=0.087) and 2-hop LightGBM (0.1943, p_Holm=0.087) remain non-significant after Holm correction. Neither [d] alone (0.2257, p_Holm=0.910) nor [dz] alone (0.2216, p_Holm=1.000) suffices; joint [d, dz] (0.2356, p_Holm=0.0143) lifts AP over Topo-Only, though compatible with 3-seed variance. An exploratory ex-ante day-t FIRMS analysis suggests GATv2 superiority over R2-tuned LightGBM on >=30-cell active days (0.3484 vs. 0.2761; within-stratum p_Holm=0.0018; consistent across >=20 to >=40 cutoffs, with 71% of stratum positives in 2022), while on 10-29 moderate days LightGBM is numerically higher (0.1608-0.1631 vs. 0.1483, p_Holm=0.663). Under prevalence-preserving uniform subsampling (-81% volume, ~3.17% prev), GATv2 (0.1967) and LightGBM (0.1656-0.1812) do not differ significantly (p_Holm=0.647-0.827), which is consistent with LightGBM's jump under 10% positive-day thinning (0.2165 vs. 0.1926, p_Holm=0.097) arising from altered prevalence and quiet-day mix (~10% -> ~52% zero-fire days in Fold 2022).",
     )
     _add_figure(doc, FIGS_DIR / "fig8_multi_biome_generalization.png", "Fig. 6 Region 2 (Corrientes): (a) Within-biome Walk-Forward AP (95% CI, all 24 configurations); (b) Zero-shot transfer from Region 1.")
 
@@ -270,7 +282,7 @@ def build_variant(blinded: bool, out_path: Path) -> None:
         )
     _add_table(
         doc,
-        "Table 4. Region 2 (Corrientes) unified Within-Biome Walk-Forward (2022-2024; 3 seeds) and Zero-Shot transfer.",
+        "Table 5. Region 2 (Corrientes) unified Within-Biome Walk-Forward (2022-2024; 3 seeds) and Zero-Shot transfer.",
         ["Model", "Regime", "WF AP Ens. [95% CI]", "ROC-AUC", "P@10 (Hits)", "Zero-Shot AP"],
         r2_rows,
     )
@@ -288,9 +300,9 @@ def build_variant(blinded: bool, out_path: Path) -> None:
     _add_para(doc, "All datasets derive from public NASA FIRMS, NASA MODIS MCD64A1, NASA POWER, and NASADEM Planetary Computer STAC archives.", bold_prefix="Data Availability: ")
     _add_para(
         doc,
-        "An anonymized archive of the reproducible source code, configurations, and processed benchmark tables is provided as Online Resource 2 (ESM_2.zip) for double-anonymous peer review and will be archived publicly upon acceptance."
+        "An anonymized archive of the source code, configurations, unit tests, figure scripts, and frozen benchmark CSV/JSON tables for both regions is provided as Online Resource 2 (ESM_2.zip) for double-anonymous peer review. Region 2 (Corrientes) data ingestion and modeling run end-to-end from credential-free public endpoints, whereas Region 1 Google Drive mirror IDs in prepare_data.py are redacted during blind review to avoid exposing account metadata; Region 1 panels derive from public NASA FIRMS, MODIS MCD64A1, NASADEM, and NASA POWER archives and full repository links will be released publicly upon acceptance."
         if blinded
-        else "Reproducible source code is hosted at https://github.com/Drakonosinc/wildfire-gnn-argentina and archived in Online Resource 2 (ESM_2.zip).",
+        else "Reproducible source code, configurations, unit tests, figure scripts, and frozen benchmark CSV/JSON tables are hosted at https://github.com/Drakonosinc/wildfire-gnn-argentina and archived in Online Resource 2 (ESM_2.zip). Region 2 (Corrientes) data ingestion and modeling run end-to-end from credential-free public endpoints, whereas ESM_2.zip redacts Region 1 Google Drive mirror IDs in prepare_data.py during double-anonymous review to avoid exposing account metadata.",
         bold_prefix="Code Availability: ",
     )
     _add_para(

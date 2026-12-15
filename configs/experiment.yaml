@@ -5,7 +5,6 @@ project:
   email: mat20can@gmail.com
   orcid: "0009-0007-2447-1199"
   repository: "https://github.com/Drakonosinc/wildfire-gnn-argentina"
-  target_venue_tier: "Scopus Q2 (0-APC Subscription — Modeling Earth Systems and Environment)"
 
 region:
   lat_min: -34.5
