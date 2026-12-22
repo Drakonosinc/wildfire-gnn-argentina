@@ -65,6 +65,51 @@ class WildfireMLP(nn.Module):
         return self.head(h)
 
 
+class WildfireCNN(nn.Module):
+    """2-layer residual 3x3 Conv2d control on the regular 25x25 grid (2-hop 5x5 receptive field)."""
+
+    def __init__(
+        self,
+        in_channels: int,
+        hidden_channels: int = 64,
+        n_layers: int = 2,
+        dropout: float = 0.115,
+        grid_n: int = 25,
+    ) -> None:
+        super().__init__()
+        self.grid_n = int(grid_n)
+        self.input_proj = nn.Linear(in_channels, hidden_channels)
+        self.input_norm = nn.LayerNorm(hidden_channels)
+        self.convs = nn.ModuleList(
+            [
+                nn.Conv2d(hidden_channels, hidden_channels, kernel_size=3, padding=1, bias=True)
+                for _ in range(n_layers)
+            ]
+        )
+        n_groups = 8 if hidden_channels % 8 == 0 else 1
+        self.norms = nn.ModuleList([nn.GroupNorm(n_groups, hidden_channels) for _ in range(n_layers)])
+        self.dropout = nn.Dropout(dropout)
+        self.head = _NodeHead(hidden_channels, dropout)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        edge_index: torch.Tensor | None = None,
+        edge_attr: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        del edge_index, edge_attr
+        n_nodes = self.grid_n * self.grid_n
+        if x.shape[0] % n_nodes != 0:
+            raise ValueError(f"Expected node count divisible by {n_nodes}, got {x.shape[0]}.")
+        bs = x.shape[0] // n_nodes
+        h = F.silu(self.input_norm(self.input_proj(x)))
+        h_img = h.view(bs, self.grid_n, self.grid_n, -1).permute(0, 3, 1, 2).contiguous()
+        for conv, norm in zip(self.convs, self.norms):
+            h_img = h_img + self.dropout(F.silu(norm(conv(h_img))))
+        h_out = h_img.permute(0, 2, 3, 1).contiguous().view(bs * n_nodes, -1)
+        return self.head(h_out)
+
+
 class WildfireGCN(nn.Module):
     """Homogeneous GCN baseline over spatial adjacency without edge attributes."""
 
@@ -197,6 +242,9 @@ def build_neural_model(arch: str, in_channels: int, gnn_hp: dict) -> nn.Module:
 
     if arch == "mlp":
         return WildfireMLP(in_channels, hidden, n_layers, dropout)
+    if arch == "cnn_3x3":
+        grid_n = int(gnn_hp.get("grid_n", 25))
+        return WildfireCNN(in_channels, hidden, n_layers, dropout, grid_n=grid_n)
     if arch == "gcn":
         return WildfireGCN(in_channels, hidden, n_layers, dropout)
     if arch == "graphsage":

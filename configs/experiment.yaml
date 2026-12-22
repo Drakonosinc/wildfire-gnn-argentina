@@ -17,10 +17,39 @@ region:
 
 region2_corrientes:
   name: Corrientes (Esteros del Ibera)
+  slug: corrientes
   lat_min: -30.0
   lat_max: -26.5
   lon_min: -59.0
   lon_max: -56.0
+  grid_n: 25
+  n_nodes: 625
+  n_edges: 4704
+  start_year: 2018
+  end_year: 2024
+  walkforward_years: [2022, 2023, 2024]
+
+region3_chaco_seco:
+  name: Gran Chaco Seco
+  slug: chaco_seco
+  lat_min: -27.5
+  lat_max: -24.0
+  lon_min: -64.5
+  lon_max: -61.5
+  grid_n: 25
+  n_nodes: 625
+  n_edges: 4704
+  start_year: 2018
+  end_year: 2024
+  walkforward_years: [2022, 2023, 2024]
+
+region4_delta_parana:
+  name: Delta del Parana
+  slug: delta_parana
+  lat_min: -34.5
+  lat_max: -31.0
+  lon_min: -61.5
+  lon_max: -58.5
   grid_n: 25
   n_nodes: 625
   n_edges: 4704
@@ -92,6 +121,7 @@ evaluation:
   bootstrap_block_days: 7
   bootstrap_seed: 42
   seeds: [42, 123, 2024, 777, 999]
+  seeds_10: [42, 123, 2024, 777, 999, 101, 202, 303, 404, 505]
   latency_lags_days: [0, 1, 2, 3]
   operational_cutoffs_utc: [1200, 1800, 2100, 2359]
 

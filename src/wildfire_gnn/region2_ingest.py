@@ -44,7 +44,9 @@ def _fetch_firms_country(
     lat_min, lat_max = float(reg["lat_min"]), float(reg["lat_max"])
     lon_min, lon_max = float(reg["lon_min"]), float(reg["lon_max"])
     modis_parts, viirs_parts = [], []
-    firms_dir = raw_dir / "region2_firms"
+    # Reuse shared national FIRMS cache if present so multi-biome runs download once.
+    legacy_dir = raw_dir / "region2_firms"
+    firms_dir = legacy_dir if legacy_dir.is_dir() else (raw_dir / "argentina_firms")
 
     for y in years:
         m_url = f"https://firms.modaps.eosdis.nasa.gov/data/country/modis/{y}/modis_{y}_Argentina.csv"
@@ -351,17 +353,23 @@ def _build_static_graph(reg: dict[str, Any], elevation: np.ndarray) -> dict[str,
     }
 
 
-def build_corrientes_dataset(
-    cfg: dict[str, Any], raw_dir: str | Path, proc_dir: str | Path
+def build_open_region_dataset(
+    cfg: dict[str, Any],
+    region_key: str,
+    raw_dir: str | Path,
+    proc_dir: str | Path,
 ) -> tuple[WildfireBaseData, np.ndarray, dict[str, Any]]:
-    """Build or load complete aligned Region 2 (Corrientes) base & FIRMS tensors."""
+    """Build or load aligned base & FIRMS tensors for any open-endpoint Argentine region in config."""
     raw_p = Path(raw_dir)
     proc_p = Path(proc_dir)
     proc_p.mkdir(parents=True, exist_ok=True)
-    reg = cfg["region2_corrientes"]
-    bundle_path = proc_p / "corrientes_bundle.npz"
+    reg = cfg[region_key]
+    slug = str(reg.get("slug", region_key))
+    cache_subdir = "region2_cache" if slug == "corrientes" else f"{slug}_cache"
+    bundle_path = proc_p / f"{slug}_bundle.npz"
+    manifest_path = proc_p / f"{slug}_dataset_manifest.json"
 
-    if bundle_path.is_file():
+    if bundle_path.is_file() and manifest_path.is_file():
         z = np.load(bundle_path, allow_pickle=False)
         input_dates = pd.DatetimeIndex(pd.to_datetime(z["input_dates_ns"], unit="ns")).normalize()
         target_dates = input_dates + pd.Timedelta(days=1)
@@ -377,22 +385,22 @@ def build_corrientes_dataset(
             dir_east=z["dir_east"].astype(np.float32),
             dir_north=z["dir_north"].astype(np.float32),
             base_feature_names=list(cfg["features"]["base_25"]),
-            raw_metadata={"region": reg["name"]},
+            raw_metadata={"region": reg["name"], "slug": slug},
         )
-        manifest = json.loads((proc_p / "corrientes_dataset_manifest.json").read_text(encoding="utf-8"))
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         return base, z["X_firms"].astype(np.float32), manifest
 
     start_y, end_y = int(reg["start_year"]), int(reg["end_year"])
     years = list(range(start_y, end_y + 1))
     all_dates = pd.date_range(f"{start_y}-01-01", f"{end_y}-12-31", freq="D")
 
-    print("\n=== Building Region 2 (Corrientes) Dataset ===", flush=True)
+    print(f"\n=== Building {reg['name']} ({slug}) Dataset ===", flush=True)
     modis_df, viirs_df = _fetch_firms_country(years, raw_p, reg)
     met_block, imp_block, wind_uv_all = _fetch_nasa_power_grid(
-        all_dates, reg, raw_p / "region2_cache" / "power_corrientes.npz"
+        all_dates, reg, raw_p / cache_subdir / f"power_{slug}.npz"
     )
-    burn_grid = _fetch_mcd64a1_events(all_dates, reg, raw_p / "region2_cache" / "mcd64a1_corrientes.npz")
-    elev, slope = _fetch_nasadem_terrain(reg, raw_p / "region2_cache" / "nasadem_corrientes.npz")
+    burn_grid = _fetch_mcd64a1_events(all_dates, reg, raw_p / cache_subdir / f"mcd64a1_{slug}.npz")
+    elev, slope = _fetch_nasadem_terrain(reg, raw_p / cache_subdir / f"nasadem_{slug}.npz")
     graph = _build_static_graph(reg, elev)
 
     # Valid input days start at index 7 (for 7-day weather lags) and end at len-2 (for t+1 target)
@@ -441,6 +449,8 @@ def build_corrientes_dataset(
     )
 
     manifest = {
+        "region_key": region_key,
+        "slug": slug,
         "region_name": reg["name"],
         "bbox": [float(reg["lon_min"]), float(reg["lat_min"]), float(reg["lon_max"]), float(reg["lat_max"])],
         "n_days": int(n_days),
@@ -454,8 +464,8 @@ def build_corrientes_dataset(
         "prevalence": float(y.mean()),
         "firms_stats": firms_stats,
     }
-    (proc_p / "corrientes_dataset_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print("  [Region 2 Corrientes Manifest]:\n" + json.dumps(manifest, indent=2), flush=True)
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    print(f"  [{slug} Manifest]:\n" + json.dumps(manifest, indent=2), flush=True)
 
     base = WildfireBaseData(
         X_base=X_base,
@@ -469,6 +479,13 @@ def build_corrientes_dataset(
         dir_east=graph["dir_east"],
         dir_north=graph["dir_north"],
         base_feature_names=list(cfg["features"]["base_25"]),
-        raw_metadata={"region": reg["name"]},
+        raw_metadata={"region": reg["name"], "slug": slug},
     )
     return base, X_firms, manifest
+
+
+def build_corrientes_dataset(
+    cfg: dict[str, Any], raw_dir: str | Path, proc_dir: str | Path
+) -> tuple[WildfireBaseData, np.ndarray, dict[str, Any]]:
+    """Backward-compatible wrapper for Region 2 (Corrientes)."""
+    return build_open_region_dataset(cfg, "region2_corrientes", raw_dir, proc_dir)

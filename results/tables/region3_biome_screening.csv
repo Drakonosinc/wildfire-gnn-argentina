@@ -1,0 +1,8 @@
+candidate_id,label,bbox,total_detections_2018_2024,active_cells_of_625,active_cell_pct,days_ge20_all,days_ge30_all,days_ge40_all,wf_days_ge20,wf_days_ge30,wf_days_ge40,wf_max_year_share,d30_2018,d30_2019,d30_2020,d30_2021,d30_2022,d30_2023,d30_2024
+ref_corrientes,Corrientes / Esteros del Ibera (Ref R2),"[-30.0,-26.5]x[-59.0,-56.0]",244081,462,73.9,845,610,456,320,209,141,0.378,60,86,165,90,79,66,64
+chaco_seco,Gran Chaco Seco (Salta/SdE/Chaco/Formosa),"[-27.5,-24.0]x[-64.5,-61.5]",136590,607,97.1,513,321,182,201,117,56,0.453,33,51,74,46,53,31,33
+delta_parana,Delta del Parana / Litoral (ER/SF),"[-34.5,-31.0]x[-61.5,-58.5]",187478,625,100.0,765,451,237,288,170,78,0.529,56,14,130,81,90,47,33
+yungas_noa,Yungas / Chaco Occidental (Salta/Jujuy/Tucuman),"[-26.0,-22.5]x[-66.0,-63.0]",125261,585,93.6,386,202,94,149,76,40,0.816,27,31,51,17,62,3,11
+chaco_oriental,Chaco Oriental / Formosa,"[-26.5,-23.0]x[-61.5,-58.5]",319619,434,69.4,880,625,485,387,262,199,0.427,47,75,165,76,112,76,74
+misiones_selva,Misiones / Selva Paranaense,"[-28.5,-25.0]x[-56.0,-53.0]",55426,195,31.2,376,225,137,123,76,44,0.355,31,37,44,37,25,24,27
+patagonia_andina,Patagonia Andina (RN/Chubut/Neuquen),"[-43.0,-39.5]x[-72.0,-69.0]",7866,210,33.6,0,0,0,0,0,0,,0,0,0,0,0,0,0

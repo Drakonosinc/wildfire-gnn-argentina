@@ -15,6 +15,7 @@ from wildfire_gnn.data import (
     load_config,
     shift_firms_lag,
 )
+from wildfire_gnn.fwi import compute_fwi_grid, predict_burn_persistence
 from wildfire_gnn.metrics import (
     apply_platt_scaler,
     compute_fold_metrics,
@@ -179,3 +180,38 @@ def test_acq_time_cutoff_and_quadrant_buffer() -> None:
     q[(rr > 12) & (cc > 12)] = 3
     assert (q >= 0).sum() == 576
     assert (q == -1).sum() == 49
+
+
+def test_fwi_persistence_and_preregistration() -> None:
+    import yaml
+
+    n_days, n_nodes = 20, 4
+    months = np.full(n_days, 1, dtype=np.int64)  # January (Southern Hemisphere summer)
+    # Col 0: hot/dry/windy; Col 1: cool/humid/rainy
+    t_c = np.tile(np.array([34.0, 14.0, 22.0, 25.0], dtype=np.float32), (n_days, 1))
+    rh = np.tile(np.array([20.0, 88.0, 50.0, 40.0], dtype=np.float32), (n_days, 1))
+    rain = np.tile(np.array([0.0, 12.0, 0.0, 1.0], dtype=np.float32), (n_days, 1))
+    wind = np.tile(np.array([28.0, 4.0, 10.0, 15.0], dtype=np.float32), (n_days, 1))
+    res = compute_fwi_grid(t_c, rh, rain, wind, months, southern_hemisphere=True)
+    for key in ("ffmc", "dmc", "dc", "isi", "bui", "fwi"):
+        assert res[key].shape == (n_days, n_nodes)
+        assert np.isfinite(res[key]).all()
+        assert (res[key] >= 0.0).all()
+    assert res["fwi"][-1, 0] > res["fwi"][-1, 1]
+
+    # Persistence must strictly ignore target y[d] and y[d-1] (only <= d-2 used)
+    y_all = np.zeros((10, 3), dtype=np.uint8)
+    y_all[5, 0] = 1  # target day for eval_day=5
+    y_all[4, 1] = 1  # target day for t (eval_day=4) — must NOT leak into eval_day=5
+    y_all[3, 2] = 1  # target day for t-1 (eval_day=3) — strictly prior, MUST appear
+    p = predict_burn_persistence(y_all, np.array([5]), window_days=7, decay=0.7)
+    assert p[0, 0] == 0.0
+    assert p[0, 1] == 0.0
+    assert p[0, 2] > 0.0
+
+    prereg_path = Path(__file__).resolve().parents[1] / "configs" / "preregistration_r3_r4.yaml"
+    prereg = yaml.safe_load(prereg_path.read_text(encoding="utf-8"))
+    keys = [r["key"] for r in prereg["selection_rule"]["selected_regions"]]
+    assert keys == ["region3_chaco_seco", "region4_delta_parana"]
+    assert prereg["inference_protocol"]["seeds_count"] == 10
+    assert prereg["primary_confirmatory_hypothesis"]["multiplicity_family"]["size"] == 4

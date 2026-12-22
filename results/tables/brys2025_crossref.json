@@ -1,0 +1,22 @@
+{
+  "doi": "10.1007/s12145-024-01690-z",
+  "crossref": null,
+  "openalex": {
+    "title": "Machine learning methods for wildfire risk assessment",
+    "publication_year": 2025,
+    "authors": [
+      "Carlos Roberto Brys",
+      "David Luis La Red Martínez",
+      "Marcelo Marinelli"
+    ],
+    "source": "Earth Science Informatics",
+    "volume": "18",
+    "issue": "1",
+    "first_page": "148",
+    "last_page": null,
+    "abstract": null
+  },
+  "errors": [
+    "crossref: HTTP Error 429: Too Many Requests"
+  ]
+}

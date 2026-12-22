@@ -1,0 +1,59 @@
+# Locked Confirmatory Pre-Registration for Region 3 (Gran Chaco Seco) & Region 4 (Delta del Parana)
+# Committed strictly prior to any model training or evaluation on Region 3 or Region 4.
+
+protocol_version: "2.0-confirmatory"
+locked_date: "2026-12-22"
+
+selection_rule:
+  source_table: "results/tables/region3_biome_screening.csv"
+  criteria:
+    - "100% interior Argentina 25x25 grid (>= 97% active cells out of 625 in 2018-2024)"
+    - "At least 100 walk-forward (2022-2024) days with >= 30 active FIRMS cells"
+    - "Balanced multi-year distribution (single-year share < 0.55)"
+    - "Distinct ecosystem relative to Region 1 (semi-arid sierras) and Region 2 (humid wetlands)"
+  selected_regions:
+    - key: "region3_chaco_seco"
+      name: "Gran Chaco Seco"
+      active_cells_of_625: 607
+      wf_days_ge30: 117
+      d30_by_year_2022_2024: [53, 31, 33]
+    - key: "region4_delta_parana"
+      name: "Delta del Parana"
+      active_cells_of_625: 625
+      wf_days_ge30: 170
+      d30_by_year_2022_2024: [90, 47, 33]
+
+primary_confirmatory_hypothesis:
+  description: >
+    On ex-ante high-activity days (>= 30 own-cell FIRMS active cells on day t),
+    causally tuned 2-layer edge-aware GATv2 Full (full_35) achieves higher
+    Average Precision (AP) than (a) causally tuned LightGBM (full_35) and
+    (b) causally tuned 2-layer residual CNN 3x3 (full_35).
+  stratum_definition: "count_i(firms_active_t[d, i] > 0) >= 30"
+  primary_metric: "Average Precision (AP) over 10-seed ensemble probabilities"
+  primary_contrasts_per_biome:
+    - ["gatv2_full_tuned", "lightgbm_tuned"]
+    - ["gatv2_full_tuned", "cnn_3x3_tuned"]
+  multiplicity_family:
+    size: 4
+    method: "Holm-Bonferroni across both confirmatory biomes x 2 primary contrasts"
+    alpha: 0.05
+  decision_rule:
+    confirmed: "delta_ap > 0 and p_holm_cross_biome < 0.05 on both block bootstrap (7d & 14d) and consistent direction on 10-seed paired test"
+    null_or_refuted: "Otherwise; report exact effect sizes, 95% CIs, and 10-seed paired tests without post-hoc threshold fishing"
+
+inference_protocol:
+  seeds_count: 10
+  seeds: [42, 123, 2024, 777, 999, 101, 202, 303, 404, 505]
+  tuning_budget_per_family: 9
+  tuning_selection_metric: "inner val_days AP (causal per fold)"
+  bootstrap_resamples: 10000
+  block_lengths_days: [7, 14]
+  seed_level_tests: ["paired_t_test", "wilcoxon_signed_rank"]
+
+secondary_endpoints:
+  - "Global Walk-Forward (2022-2024) AP, ROC-AUC, Brier, ECE-15, P@10, Hits@10"
+  - "Physical & persistence baselines: Canadian FWI (Van Wagner 1987), 7-day causal burn persistence, FIRMS heuristic"
+  - "GATv2 depth (1L vs 2L) and edge-attribute ablations (Topo-Only, [d], [dz], [d,dz], Full 3D) over 10 seeds"
+  - "Calendar-year (2022, 2023, 2024) leave-one-season-out heterogeneity"
+  - "Ex-ante threshold sensitivity (>=20, >=25, >=30, >=40 active cells)"
