@@ -1,4 +1,4 @@
-"""Colab T4 orchestrator for Q1 multi-biome benchmark suite."""
+"""Colab T4 orchestrator for Q1 multi-biome benchmark suite with live file logging."""
 
 from __future__ import annotations
 
@@ -11,8 +11,18 @@ import zipfile
 from pathlib import Path
 
 
+LIVE_LOG = Path("/content/q1_live.log")
+
+
+def _log(msg: str) -> None:
+    print(msg, flush=True)
+    with LIVE_LOG.open("a", encoding="utf-8") as lf:
+        lf.write(msg + "\n")
+        lf.flush()
+
+
 def run(cmd: list[str], cwd: Path | None = None) -> None:
-    print(f"\n>>> RUN: {' '.join(cmd)}", flush=True)
+    _log(f"\n>>> RUN: {' '.join(cmd)}")
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
     proc = subprocess.Popen(
@@ -25,8 +35,11 @@ def run(cmd: list[str], cwd: Path | None = None) -> None:
         bufsize=1,
     )
     assert proc.stdout is not None
-    for line in proc.stdout:
-        print(line, end="", flush=True)
+    with LIVE_LOG.open("a", encoding="utf-8") as lf:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            lf.write(line)
+            lf.flush()
     rc = proc.wait()
     if rc != 0:
         raise RuntimeError(f"Command failed with exit code {rc}: {' '.join(cmd)}")
@@ -39,6 +52,7 @@ def main() -> None:
     parser.add_argument("--out-zip", default="/content/q1_results_bundle.zip")
     args = parser.parse_args()
 
+    LIVE_LOG.write_text("", encoding="utf-8")
     work_dir = Path("/content/paper_gnn")
     zip_in = Path("/content/paper_gnn_q1_code.zip")
     zip_out = Path(args.out_zip)
@@ -91,7 +105,7 @@ def main() -> None:
                 if f.is_file():
                     zf.write(f, f.relative_to(work_dir))
 
-    print(f"\nPackaged Q1 results to {zip_out} ({zip_out.stat().st_size / 1024:.1f} KiB)", flush=True)
+    _log(f"\nPackaged Q1 results to {zip_out} ({zip_out.stat().st_size / 1024:.1f} KiB)")
 
 
 if __name__ == "__main__":

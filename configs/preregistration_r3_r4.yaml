@@ -45,7 +45,7 @@ primary_confirmatory_hypothesis:
 inference_protocol:
   seeds_count: 10
   seeds: [42, 123, 2024, 777, 999, 101, 202, 303, 404, 505]
-  tuning_budget_per_family: 9
+  tuning_budget_per_family: 6
   tuning_selection_metric: "inner val_days AP (causal per fold)"
   bootstrap_resamples: 10000
   block_lengths_days: [7, 14]
