@@ -49,6 +49,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--regions", nargs="+", required=True, help="One or more region keys from configs/experiment.yaml")
     parser.add_argument("--thinning-regions", nargs="*", default=[], help="Region keys to run 5-draw thinning controls on")
+    parser.add_argument("--resume", action="store_true", help="Pass --resume to run_biome_q1_suite.py and preserve results/preds and tuning logs")
     parser.add_argument("--out-zip", default="/content/q1_results_bundle.zip")
     args = parser.parse_args()
 
@@ -58,13 +59,25 @@ def main() -> None:
     zip_out = Path(args.out_zip)
 
     run(["nvidia-smi"])
-    # Preserve cached open-API downloads across consecutive multi-biome runs in the same VM.
+    # Preserve cached open-API downloads (and optional prediction/table caches) across runs in the same VM.
     saved_data = None
+    saved_preds = None
+    saved_tables = None
     if (work_dir / "data").exists():
         saved_data = Path("/content/_saved_data")
         if saved_data.exists():
             shutil.rmtree(saved_data)
         shutil.move(str(work_dir / "data"), str(saved_data))
+    if (work_dir / "results" / "preds").exists():
+        saved_preds = Path("/content/_saved_preds")
+        if saved_preds.exists():
+            shutil.rmtree(saved_preds)
+        shutil.move(str(work_dir / "results" / "preds"), str(saved_preds))
+    if args.resume and (work_dir / "results" / "tables").exists():
+        saved_tables = Path("/content/_saved_tables")
+        if saved_tables.exists():
+            shutil.rmtree(saved_tables)
+        shutil.move(str(work_dir / "results" / "tables"), str(saved_tables))
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -72,6 +85,12 @@ def main() -> None:
         zf.extractall(work_dir)
     if saved_data is not None:
         shutil.move(str(saved_data), str(work_dir / "data"))
+    if saved_preds is not None:
+        (work_dir / "results").mkdir(parents=True, exist_ok=True)
+        shutil.move(str(saved_preds), str(work_dir / "results" / "preds"))
+    if saved_tables is not None:
+        (work_dir / "results").mkdir(parents=True, exist_ok=True)
+        shutil.move(str(saved_tables), str(work_dir / "results" / "tables"))
 
     run(
         [
@@ -96,6 +115,8 @@ def main() -> None:
         cmd = [sys.executable, "-u", "scripts/run_biome_q1_suite.py", "--region", rkey]
         if rkey in thin_set:
             cmd.append("--run-thinning")
+        if args.resume:
+            cmd.append("--resume")
         run(cmd, cwd=work_dir)
 
     with zipfile.ZipFile(zip_out, "w", compression=zipfile.ZIP_DEFLATED) as zf:

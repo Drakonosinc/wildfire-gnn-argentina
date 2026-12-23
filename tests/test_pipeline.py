@@ -215,3 +215,85 @@ def test_fwi_persistence_and_preregistration() -> None:
     assert keys == ["region3_chaco_seco", "region4_delta_parana"]
     assert prereg["inference_protocol"]["seeds_count"] == 10
     assert prereg["primary_confirmatory_hypothesis"]["multiplicity_family"]["size"] == 4
+
+
+def test_q1_contrast_table_keys_and_holm() -> None:
+    import ast
+    from scipy.stats import ttest_rel, wilcoxon
+    from sklearn.metrics import average_precision_score
+
+    from wildfire_gnn.metrics import _ap_from_hist, _build_day_ap_histograms, daily_topk_ranks
+
+    scripts_root = Path(__file__).resolve().parents[1] / "scripts"
+    ns: dict[str, object] = {
+        "np": np,
+        "pd": pd,
+        "average_precision_score": average_precision_score,
+        "ttest_rel": ttest_rel,
+        "wilcoxon": wilcoxon,
+        "_ap_from_hist": _ap_from_hist,
+        "_build_day_ap_histograms": _build_day_ap_histograms,
+        "daily_topk_ranks": daily_topk_ranks,
+    }
+
+    def _exec_defs(script_name: str, func_names: set[str]) -> None:
+        src = (scripts_root / script_name).read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=script_name)
+        body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in func_names]
+        assert {n.name for n in body} == func_names, f"Missing functions in {script_name}"
+        mod = ast.Module(body=body, type_ignores=[])
+        exec(compile(mod, script_name, "exec"), ns)
+
+    _exec_defs("run_reviewer_hardening.py", {"holm_bonferroni"})
+    _exec_defs("run_corrientes_v2_final.py", {"paired_block_bootstrap_mc"})
+    _exec_defs("run_biome_q1_suite.py", {"_seed_paired_stats", "_compute_contrast_table"})
+    _compute_contrast_table = ns["_compute_contrast_table"]  # type: ignore[assignment]
+
+    rng = np.random.default_rng(123)
+    n_days, n_nodes = 30, 16
+    dates = pd.date_range("2022-01-01", periods=n_days, freq="D")
+    y = (rng.random((n_days, n_nodes)) < 0.08).astype(np.uint8)
+    y[0, 0] = 1
+    y[5, 3] = 1
+
+    def make_seed_preds(signal: float, seed_base: int) -> list[np.ndarray]:
+        out = []
+        for s in range(3):
+            r = np.random.default_rng(seed_base + s)
+            out.append(np.clip(signal * y + 0.15 * r.random((n_days, n_nodes)), 0.0, 1.0).astype(np.float32))
+        return out
+
+    sp_a = make_seed_preds(0.45, 10)
+    sp_b = make_seed_preds(0.10, 20)
+    sp_c = make_seed_preds(0.25, 30)
+    seed_preds = {"m_a": sp_a, "m_b": sp_b, "m_c": sp_c}
+    ens_preds = {k: np.mean(np.stack(v, axis=0), axis=0).astype(np.float32) for k, v in seed_preds.items()}
+    mask = np.ones(n_days, dtype=bool)
+    df = _compute_contrast_table(
+        y,
+        dates,
+        ens_preds,
+        seed_preds,
+        mask,
+        [("m_a", "m_b"), ("m_a", "m_c")],
+        n_boot=100,
+    )
+    expected_cols = [
+        "delta_ap",
+        "p_ap_7d",
+        "p_ap_14d",
+        "p_p10_7d",
+        "p_p10_14d",
+        "p_holm_ap_7d",
+        "p_holm_ap_14d",
+        "p_holm_p10_7d",
+        "p_holm_p10_14d",
+        "paired_t_p",
+        "wilcoxon_p",
+    ]
+    for col in expected_cols:
+        assert col in df.columns, f"Missing column {col}"
+        assert np.isfinite(df[col].to_numpy()).all(), f"Non-finite values in {col}"
+    for pcol in expected_cols[1:]:
+        vals = df[pcol].to_numpy()
+        assert (vals >= 0.0).all() and (vals <= 1.0).all(), f"Out-of-range p-values in {pcol}"

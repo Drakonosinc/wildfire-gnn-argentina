@@ -367,13 +367,13 @@ def _compute_contrast_table(
                 "ci95_high_7d": b7["delta_ap_ci_high"],
                 "ci90_low_7d": b7.get("delta_ap_ci90_low", float("nan")),
                 "ci90_high_7d": b7.get("delta_ap_ci90_high", float("nan")),
-                "p_ap_7d": b7["p_value_ap_mc"],
+                "p_ap_7d": b7["p_value_ap"],
                 "ci95_low_14d": b14["delta_ap_ci_low"],
                 "ci95_high_14d": b14["delta_ap_ci_high"],
-                "p_ap_14d": b14["p_value_ap_mc"],
+                "p_ap_14d": b14["p_value_ap"],
                 "delta_p10": b7["delta_p_at_10"],
-                "p_p10_7d": b7["p_value_p_at_10_mc"],
-                "p_p10_14d": b14["p_value_p_at_10_mc"],
+                "p_p10_7d": b7["p_value_p_at_10"],
+                "p_p10_14d": b14["p_value_p_at_10"],
                 **s_stats,
             }
         )
@@ -497,6 +497,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--region", required=True, help="Config key, e.g. region2_corrientes, region3_chaco_seco, region4_delta_parana")
     parser.add_argument("--run-thinning", action="store_true", help="Run 5-draw thinning & composition controls")
+    parser.add_argument("--resume", action="store_true", help="Resume from saved tuning log and per-model .npz prediction caches")
     args = parser.parse_args()
 
     cfg = load_config(ROOT / "configs" / "experiment.yaml")
@@ -505,7 +506,9 @@ def main() -> None:
     raw_dir = ROOT / "data" / "raw"
     proc_dir = ROOT / "data" / "processed"
     tables_dir = ROOT / "results" / "tables"
+    preds_dir = ROOT / "results" / "preds" / f"{slug}_q1"
     tables_dir.mkdir(parents=True, exist_ok=True)
+    preds_dir.mkdir(parents=True, exist_ok=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"=== Q1 Biome Suite (Optimized): {reg_cfg['name']} ({slug}) | device={device} ===", flush=True)
@@ -563,9 +566,25 @@ def main() -> None:
     tuned_mlp: dict[int, dict[str, Any]] = {}
     tuned_cnn: dict[int, dict[str, Any]] = {}
     tuned_gat: dict[int, dict[str, Any]] = {}
-    tuning_logs = []
+    tuning_log_path = tables_dir / f"{slug}_q1_tuning_log.json"
+    tuning_logs: list[dict[str, Any]] = []
+    cached_tune_years: set[int] = set()
+    if args.resume and tuning_log_path.is_file():
+        tuning_logs = json.loads(tuning_log_path.read_text(encoding="utf-8"))
+        for entry in tuning_logs:
+            fy = int(entry["fold_year"])
+            tuned_lgb[fy] = dict(entry["lightgbm_hp"])
+            tuned_xgb[fy] = dict(entry["xgboost_hp"])
+            tuned_mlp[fy] = dict(entry["mlp_hp"])
+            tuned_cnn[fy] = dict(entry["cnn_3x3_hp"])
+            tuned_gat[fy] = dict(entry["gatv2_full_hp"])
+            cached_tune_years.add(fy)
+        print(f"  [resume] Loaded cached tuning log for folds: {sorted(cached_tune_years)}", flush=True)
 
     for y in years:
+        if y in cached_tune_years:
+            print(f"  [tune fold={y}] skipped (loaded from cache)", flush=True)
+            continue
         sp = wf_splits[y]
         t0 = time.perf_counter()
         t_a = time.perf_counter()
@@ -644,61 +663,98 @@ def main() -> None:
 
     for mname, kind in specs:
         m_seeds = [42] if kind in ("fwi", "persistence", "heuristic", "logreg") else seeds_10
-        sp_list, s_aps, s_p10s, s_times = [], [], [], []
-        for s in m_seeds:
-            t_s = time.perf_counter()
-            fp = []
-            for y in years:
-                sp = wf_splits[y]
-                if kind == "fwi":
-                    pr = fwi_dict["fwi"][sp.eval_days]
-                elif kind == "persistence":
-                    pr = predict_burn_persistence(base.y, sp.eval_days, window_days=7, decay=0.7)
-                elif kind == "heuristic":
-                    pr = predict_heuristic_firms(X_firms[sp.eval_days], firms_names)
-                elif kind == "logreg":
-                    s_idx, xm, xs = fit_feature_scaler(X_35, sp.train_days, n_35, unscaled_cols)
-                    pr, _ = run_logreg_fold(X_35, base.y, sp.train_days, sp.val_days, sp.eval_days, s_idx, xm, xs, cfg["hyperparameters"]["logreg"], seed=s)
-                elif kind == "lgb_base":
-                    pr, _ = run_lightgbm_fold(X_25, base.y, sp.train_days, sp.val_days, sp.eval_days, tuned_lgb[y], seed=s)
-                elif kind == "lgb_tuned":
-                    pr, _ = run_lightgbm_fold(X_35, base.y, sp.train_days, sp.val_days, sp.eval_days, tuned_lgb[y], seed=s)
-                elif kind == "lgb_fwi":
-                    pr, _ = run_lightgbm_fold(X_36_fwi, base.y, sp.train_days, sp.val_days, sp.eval_days, tuned_lgb[y], seed=s)
-                elif kind == "lgb_2hop":
-                    pr, _ = run_lightgbm_fold(X_38, base.y, sp.train_days, sp.val_days, sp.eval_days, tuned_lgb[y], seed=s)
-                elif kind == "xgb_tuned":
-                    pr, _ = run_xgboost_fold(X_35, base.y, sp.train_days, sp.val_days, sp.eval_days, tuned_xgb[y], seed=s)
-                elif kind == "mlp":
-                    pr, _ = _train_neural_from_cache("mlp", s, fold_caches[y], base_gnn_hp, tuned_mlp[y], device, batch_size=64)
-                elif kind == "cnn_3x3":
-                    pr, _ = _train_neural_from_cache("cnn_3x3", s, fold_caches[y], base_gnn_hp, tuned_cnn[y], device, batch_size=64)
-                else:
-                    pr, _ = _train_neural_from_cache(kind, s, fold_caches[y], base_gnn_hp, tuned_gat[y], device, batch_size=64)
-                fp.append(pr)
-            p_s = np.concatenate(fp, axis=0)
-            elapsed_s = float(time.perf_counter() - t_s)
-            sp_list.append(p_s)
-            sm = compute_fold_metrics(y_pool, p_s, d_pool, n_nodes=n_nodes, top_k=(10,))
-            s_aps.append(float(sm["ap"]))
-            s_p10s.append(float(sm["precision_at_10"]))
-            s_times.append(elapsed_s)
-            by_seed_rows.append(
-                {
-                    "model": mname,
-                    "seed": s,
-                    "ap": float(sm["ap"]),
-                    "roc_auc": float(sm["roc_auc"]),
-                    "p_at_10": float(sm["precision_at_10"]),
-                    "hits_at_10": int(sm["hits_at_10"]),
-                    "brier": float(sm["brier"]),
-                    "ece_15": float(sm["ece_15"]),
-                    "runtime_sec": elapsed_s,
-                }
-            )
-            print(f"    [{slug}] {mname} seed={s}: AP={sm['ap']:.4f} P@10={sm['precision_at_10']*100:.2f}% ({elapsed_s:.1f}s)", flush=True)
+        cache_path = preds_dir / f"{mname}.npz"
+        if args.resume and cache_path.is_file():
+            with np.load(cache_path, allow_pickle=False) as cached:
+                p_ens = cached["ens_pred"].astype(np.float32)
+                sp_arr = cached["seed_preds"].astype(np.float32)
+                loaded_seeds = [int(x) for x in cached["seeds"].tolist()]
+                loaded_times = [float(x) for x in cached["runtimes"].tolist()]
+            sp_list = [sp_arr[i] for i in range(sp_arr.shape[0])]
+            s_aps, s_p10s, s_times = [], [], loaded_times
+            for i, s in enumerate(loaded_seeds):
+                sm = compute_fold_metrics(y_pool, sp_list[i], d_pool, n_nodes=n_nodes, top_k=(10,))
+                s_aps.append(float(sm["ap"]))
+                s_p10s.append(float(sm["precision_at_10"]))
+                by_seed_rows.append(
+                    {
+                        "model": mname,
+                        "seed": s,
+                        "ap": float(sm["ap"]),
+                        "roc_auc": float(sm["roc_auc"]),
+                        "p_at_10": float(sm["precision_at_10"]),
+                        "hits_at_10": int(sm["hits_at_10"]),
+                        "brier": float(sm["brier"]),
+                        "ece_15": float(sm["ece_15"]),
+                        "runtime_sec": float(loaded_times[i]),
+                    }
+                )
+            m_seeds = loaded_seeds
+            print(f"    [{slug}] {mname} loaded from cache ({len(m_seeds)} seeds)", flush=True)
+        else:
+            sp_list, s_aps, s_p10s, s_times = [], [], [], []
+            for s in m_seeds:
+                t_s = time.perf_counter()
+                fp = []
+                for y in years:
+                    sp = wf_splits[y]
+                    if kind == "fwi":
+                        pr = fwi_dict["fwi"][sp.eval_days]
+                    elif kind == "persistence":
+                        pr = predict_burn_persistence(base.y, sp.eval_days, window_days=7, decay=0.7)
+                    elif kind == "heuristic":
+                        pr = predict_heuristic_firms(X_firms[sp.eval_days], firms_names)
+                    elif kind == "logreg":
+                        s_idx, xm, xs = fit_feature_scaler(X_35, sp.train_days, n_35, unscaled_cols)
+                        pr, _ = run_logreg_fold(X_35, base.y, sp.train_days, sp.val_days, sp.eval_days, s_idx, xm, xs, cfg["hyperparameters"]["logreg"], seed=s)
+                    elif kind == "lgb_base":
+                        pr, _ = run_lightgbm_fold(X_25, base.y, sp.train_days, sp.val_days, sp.eval_days, tuned_lgb[y], seed=s)
+                    elif kind == "lgb_tuned":
+                        pr, _ = run_lightgbm_fold(X_35, base.y, sp.train_days, sp.val_days, sp.eval_days, tuned_lgb[y], seed=s)
+                    elif kind == "lgb_fwi":
+                        pr, _ = run_lightgbm_fold(X_36_fwi, base.y, sp.train_days, sp.val_days, sp.eval_days, tuned_lgb[y], seed=s)
+                    elif kind == "lgb_2hop":
+                        pr, _ = run_lightgbm_fold(X_38, base.y, sp.train_days, sp.val_days, sp.eval_days, tuned_lgb[y], seed=s)
+                    elif kind == "xgb_tuned":
+                        pr, _ = run_xgboost_fold(X_35, base.y, sp.train_days, sp.val_days, sp.eval_days, tuned_xgb[y], seed=s)
+                    elif kind == "mlp":
+                        pr, _ = _train_neural_from_cache("mlp", s, fold_caches[y], base_gnn_hp, tuned_mlp[y], device, batch_size=64)
+                    elif kind == "cnn_3x3":
+                        pr, _ = _train_neural_from_cache("cnn_3x3", s, fold_caches[y], base_gnn_hp, tuned_cnn[y], device, batch_size=64)
+                    else:
+                        pr, _ = _train_neural_from_cache(kind, s, fold_caches[y], base_gnn_hp, tuned_gat[y], device, batch_size=64)
+                    fp.append(pr)
+                p_s = np.concatenate(fp, axis=0)
+                elapsed_s = float(time.perf_counter() - t_s)
+                sp_list.append(p_s)
+                sm = compute_fold_metrics(y_pool, p_s, d_pool, n_nodes=n_nodes, top_k=(10,))
+                s_aps.append(float(sm["ap"]))
+                s_p10s.append(float(sm["precision_at_10"]))
+                s_times.append(elapsed_s)
+                by_seed_rows.append(
+                    {
+                        "model": mname,
+                        "seed": s,
+                        "ap": float(sm["ap"]),
+                        "roc_auc": float(sm["roc_auc"]),
+                        "p_at_10": float(sm["precision_at_10"]),
+                        "hits_at_10": int(sm["hits_at_10"]),
+                        "brier": float(sm["brier"]),
+                        "ece_15": float(sm["ece_15"]),
+                        "runtime_sec": elapsed_s,
+                    }
+                )
+                print(f"    [{slug}] {mname} seed={s}: AP={sm['ap']:.4f} P@10={sm['precision_at_10']*100:.2f}% ({elapsed_s:.1f}s)", flush=True)
 
-        p_ens = np.mean(np.stack(sp_list, axis=0), axis=0).astype(np.float32)
+            p_ens = np.mean(np.stack(sp_list, axis=0), axis=0).astype(np.float32)
+            np.savez_compressed(
+                cache_path,
+                ens_pred=p_ens,
+                seed_preds=np.stack(sp_list, axis=0).astype(np.float32),
+                seeds=np.asarray(m_seeds, dtype=np.int64),
+                runtimes=np.asarray(s_times, dtype=np.float64),
+            )
+
         ens_preds[mname] = p_ens
         seed_preds[mname] = sp_list
         em = compute_fold_metrics(y_pool, p_ens, d_pool, n_nodes=n_nodes, top_k=(5, 10, 25))
