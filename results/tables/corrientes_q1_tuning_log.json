@@ -1,0 +1,170 @@
+[
+  {
+    "fold_year": 2022,
+    "lightgbm_val_ap": 0.14186140915382728,
+    "lightgbm_hp": {
+      "learning_rate": 0.03,
+      "subsample": 0.8,
+      "subsample_freq": 1,
+      "colsample_bytree": 0.8,
+      "reg_alpha": 0.05,
+      "max_bin": 127,
+      "n_estimators": 600,
+      "early_stopping_rounds": 50,
+      "num_leaves": 63,
+      "max_depth": 8,
+      "min_child_samples": 80,
+      "reg_lambda": 3.5
+    },
+    "lightgbm_sec": 17.23666512699998,
+    "xgboost_val_ap": 0.1434954911401957,
+    "xgboost_hp": {
+      "learning_rate": 0.03,
+      "subsample": 0.8,
+      "subsample_freq": 1,
+      "colsample_bytree": 0.8,
+      "reg_alpha": 0.05,
+      "max_bin": 127,
+      "n_estimators": 600,
+      "early_stopping_rounds": 50,
+      "max_depth": 8,
+      "min_child_weight": 20,
+      "reg_lambda": 3.5
+    },
+    "xgboost_sec": 6.145547815000043,
+    "mlp_val_ap": 0.1584119039244044,
+    "mlp_hp": {
+      "learning_rate": 0.005,
+      "dropout": 0.115,
+      "pos_weight_scale": 0.25
+    },
+    "mlp_sec": 11.43860031500003,
+    "cnn_3x3_val_ap": 0.15631564205614357,
+    "cnn_3x3_hp": {
+      "learning_rate": 0.0028,
+      "dropout": 0.05,
+      "pos_weight_scale": 0.25
+    },
+    "cnn_3x3_sec": 7.462773384000002,
+    "gatv2_full_val_ap": 0.16884526338134612,
+    "gatv2_full_hp": {
+      "learning_rate": 0.005,
+      "dropout": 0.115,
+      "pos_weight_scale": 0.25
+    },
+    "gatv2_full_sec": 162.80541324999996,
+    "elapsed_sec": 205.08901212299997
+  },
+  {
+    "fold_year": 2023,
+    "lightgbm_val_ap": 0.09735176038580838,
+    "lightgbm_hp": {
+      "learning_rate": 0.03,
+      "subsample": 0.8,
+      "subsample_freq": 1,
+      "colsample_bytree": 0.8,
+      "reg_alpha": 0.05,
+      "max_bin": 127,
+      "n_estimators": 600,
+      "early_stopping_rounds": 50,
+      "num_leaves": 15,
+      "max_depth": 5,
+      "min_child_samples": 80,
+      "reg_lambda": 3.5
+    },
+    "lightgbm_sec": 125.321390758,
+    "xgboost_val_ap": 0.09631008523693413,
+    "xgboost_hp": {
+      "learning_rate": 0.03,
+      "subsample": 0.8,
+      "subsample_freq": 1,
+      "colsample_bytree": 0.8,
+      "reg_alpha": 0.05,
+      "max_bin": 127,
+      "n_estimators": 600,
+      "early_stopping_rounds": 50,
+      "max_depth": 4,
+      "min_child_weight": 5,
+      "reg_lambda": 1.0
+    },
+    "xgboost_sec": 17.529839898999967,
+    "mlp_val_ap": 0.09064091501843655,
+    "mlp_hp": {
+      "learning_rate": 0.005,
+      "dropout": 0.115,
+      "pos_weight_scale": 0.25
+    },
+    "mlp_sec": 9.77376507100007,
+    "cnn_3x3_val_ap": 0.09265959483440708,
+    "cnn_3x3_hp": {
+      "learning_rate": 0.0015,
+      "dropout": 0.115,
+      "pos_weight_scale": 0.25
+    },
+    "cnn_3x3_sec": 9.526157388000001,
+    "gatv2_full_val_ap": 0.09568136807254596,
+    "gatv2_full_hp": {
+      "learning_rate": 0.0028,
+      "dropout": 0.2,
+      "pos_weight_scale": 0.5
+    },
+    "gatv2_full_sec": 259.683114426,
+    "elapsed_sec": 421.83428087900006
+  },
+  {
+    "fold_year": 2024,
+    "lightgbm_val_ap": 0.10854816875156904,
+    "lightgbm_hp": {
+      "learning_rate": 0.03,
+      "subsample": 0.8,
+      "subsample_freq": 1,
+      "colsample_bytree": 0.8,
+      "reg_alpha": 0.05,
+      "max_bin": 127,
+      "n_estimators": 600,
+      "early_stopping_rounds": 50,
+      "num_leaves": 31,
+      "max_depth": 6,
+      "min_child_samples": 20,
+      "reg_lambda": 3.5
+    },
+    "lightgbm_sec": 136.25094902900014,
+    "xgboost_val_ap": 0.10616859733666406,
+    "xgboost_hp": {
+      "learning_rate": 0.03,
+      "subsample": 0.8,
+      "subsample_freq": 1,
+      "colsample_bytree": 0.8,
+      "reg_alpha": 0.05,
+      "max_bin": 127,
+      "n_estimators": 600,
+      "early_stopping_rounds": 50,
+      "max_depth": 4,
+      "min_child_weight": 20,
+      "reg_lambda": 3.5
+    },
+    "xgboost_sec": 21.705837988999974,
+    "mlp_val_ap": 0.11258475045305726,
+    "mlp_hp": {
+      "learning_rate": 0.0028,
+      "dropout": 0.115,
+      "pos_weight_scale": 0.25
+    },
+    "mlp_sec": 12.204290536999906,
+    "cnn_3x3_val_ap": 0.11863223700164222,
+    "cnn_3x3_hp": {
+      "learning_rate": 0.005,
+      "dropout": 0.115,
+      "pos_weight_scale": 0.25
+    },
+    "cnn_3x3_sec": 15.41378861499993,
+    "gatv2_full_val_ap": 0.10570003677685572,
+    "gatv2_full_hp": {
+      "learning_rate": 0.0028,
+      "dropout": 0.2,
+      "pos_weight_scale": 0.5
+    },
+    "gatv2_full_sec": 255.2888128410002,
+    "elapsed_sec": 440.863687624
+  }
+]
