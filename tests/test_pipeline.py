@@ -15,7 +15,12 @@ from wildfire_gnn.data import (
     load_config,
     shift_firms_lag,
 )
-from wildfire_gnn.fwi import compute_fwi_grid, predict_burn_persistence
+from wildfire_gnn.fwi import (
+    add_firms_history_features,
+    compute_fwi_grid,
+    predict_burn_persistence,
+    predict_firms_history_heuristic,
+)
 from wildfire_gnn.metrics import (
     apply_platt_scaler,
     compute_fold_metrics,
@@ -297,3 +302,44 @@ def test_q1_contrast_table_keys_and_holm() -> None:
     for pcol in expected_cols[1:]:
         vals = df[pcol].to_numpy()
         assert (vals >= 0.0).all() and (vals <= 1.0).all(), f"Out-of-range p-values in {pcol}"
+
+
+def test_firms_history_features_strictly_causal() -> None:
+    cfg = load_config(CFG_PATH)
+    firms_names = list(cfg["features"]["firms_own_7"]) + list(cfg["features"]["firms_neighbor_3"])
+    idx_own = firms_names.index("firms_active_t")
+    idx_frp = firms_names.index("firms_frp_sum_log1p_t")
+    idx_nei = firms_names.index("firms_neighbor_active_cells_t")
+    idx_nfrp = firms_names.index("firms_neighbor_frp_sum_log1p_t")
+
+    X_firms = np.zeros((12, 4, len(firms_names)), dtype=np.float32)
+    # Day 5 (same-day t): node 0
+    X_firms[5, 0, [idx_own, idx_frp, idx_nei, idx_nfrp]] = [1.0, 2.5, 3.0, 1.5]
+    # Day 4 (t-1): node 1
+    X_firms[4, 1, [idx_own, idx_frp, idx_nei, idx_nfrp]] = [1.0, 2.0, 2.0, 1.0]
+    # Day 3 (t-2): node 2
+    X_firms[3, 2, [idx_own, idx_frp, idx_nei, idx_nfrp]] = [1.0, 2.0, 2.0, 1.0]
+    # Day 6 (future t+1): node 3 — must NEVER leak into day 5
+    X_firms[6, 3, [idx_own, idx_frp, idx_nei, idx_nfrp]] = [1.0, 5.0, 8.0, 4.0]
+
+    hist, h_names = add_firms_history_features(X_firms, firms_names, window_days=7, decay=0.7)
+    assert hist.shape == (12, 4, 4)
+    assert h_names == [
+        "firms_active_hist7d",
+        "firms_frp_hist7d",
+        "firms_nei_active_hist7d",
+        "firms_nei_frp_hist7d",
+    ]
+    assert np.all(hist[0] == 0.0)
+    assert np.all(hist[5, 0, :] == 0.0)
+    assert np.all(hist[5, 3, :] == 0.0)
+    assert hist[5, 1, 0] > hist[5, 2, 0] > 0.0
+    assert hist[5, 1, 1] > hist[5, 2, 1] > 0.0
+    assert hist[5, 1, 2] > hist[5, 2, 2] > 0.0
+    assert hist[5, 1, 3] > hist[5, 2, 3] > 0.0
+
+    heur = predict_firms_history_heuristic(X_firms, firms_names, np.array([5]), window_days=7, decay=0.7)
+    assert heur.shape == (1, 4)
+    assert heur[0, 3] == 0.0
+    assert heur[0, 0] > heur[0, 1] > heur[0, 2] > 0.0
+    assert 0.0 <= float(heur.min()) and float(heur.max()) <= 1.0

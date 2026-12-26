@@ -57,6 +57,20 @@ region4_delta_parana:
   end_year: 2024
   walkforward_years: [2022, 2023, 2024]
 
+region5_chaco_oriental:
+  name: Chaco Oriental (Formosa)
+  slug: chaco_oriental
+  lat_min: -26.5
+  lat_max: -23.0
+  lon_min: -61.5
+  lon_max: -58.5
+  grid_n: 25
+  n_nodes: 625
+  n_edges: 4704
+  start_year: 2018
+  end_year: 2024
+  walkforward_years: [2022, 2023, 2024]
+
 drive_ids:
   gnn_model: "1TVTaA_E77Uwf_UGOUX9PADc3fqOzKaFV"
   modis_firms: "1IDd-i_TKVHMH7Tzy3j4cZNQuQLl4MHSk"

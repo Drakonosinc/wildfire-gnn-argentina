@@ -1,0 +1,12 @@
+window,model,ap_ensemble,roc_auc,p_at_10,hits_at_10
+full_540d,persistence_7d,0.148497,0.760975,0.026481,143
+full_540d,heuristic_firms,0.048008,0.554761,0.007222,39
+full_540d,firms_hist7d_heuristic,0.032916,0.623883,0.011111,60
+full_540d,lightgbm_full_35,0.054452,0.837689,0.017037,92
+full_540d,lightgbm_full_35_hist,0.074778,0.873213,0.01963,106
+full_540d,xgboost_full_35,0.058801,0.826271,0.017037,92
+full_540d,xgboost_full_35_hist,0.067837,0.856749,0.019815,107
+full_540d,cnn_3x3_full_35,0.06547,0.868529,0.012593,68
+full_540d,cnn_3x3_hist,0.075066,0.870495,0.014815,80
+full_540d,gatv2_full_35,0.067155,0.841456,0.011481,62
+full_540d,gatv2_full_hist,0.084125,0.862664,0.012963,70

@@ -205,3 +205,100 @@ def predict_burn_persistence(
         if w_sum > 0.0:
             out[i] = acc / w_sum
     return out
+
+
+HIST_FEATURE_NAMES = [
+    "firms_active_hist7d",
+    "firms_frp_hist7d",
+    "firms_nei_active_hist7d",
+    "firms_nei_frp_hist7d",
+]
+
+
+def add_firms_history_features(
+    X_firms: np.ndarray,
+    firms_names: list[str],
+    window_days: int = 7,
+    decay: float = 0.7,
+) -> tuple[np.ndarray, list[str]]:
+    """Build strictly causal exponentially decayed 7-day FIRMS history features.
+
+    For panel day ``d`` (whose day-``t`` FIRMS features predict target date ``t+1``),
+    only strictly prior days ``lag = 1 .. window_days`` (indices ``d - lag >= 0``) are
+    aggregated with normalized weights ``decay ** (lag - 1)``. Day ``d`` itself is excluded
+    because ``full_35`` already includes day-``t`` channels, avoiding collinearity while
+    providing full ``[t-window_days .. t]`` operational FIRMS memory analogous to
+    ``predict_burn_persistence``.
+    """
+    xf = np.asarray(X_firms, dtype=np.float32)
+    if xf.ndim != 3:
+        raise ValueError(f"Expected 3D (D, N, F) X_firms array, got shape {xf.shape}.")
+    src_cols = [
+        "firms_active_t",
+        "firms_frp_sum_log1p_t",
+        "firms_neighbor_active_cells_t",
+        "firms_neighbor_frp_sum_log1p_t",
+    ]
+    src_idx = [firms_names.index(c) for c in src_cols]
+    n_days, n_nodes, _ = xf.shape
+    sub = xf[:, :, src_idx]
+    out = np.zeros((n_days, n_nodes, len(src_idx)), dtype=np.float32)
+
+    w_max = int(window_days)
+    dec = float(decay)
+    for d in range(1, n_days):
+        acc = np.zeros((n_nodes, len(src_idx)), dtype=np.float64)
+        w_sum = 0.0
+        for lag in range(1, w_max + 1):
+            src_d = d - lag
+            if src_d < 0:
+                break
+            w = dec ** (lag - 1)
+            acc += w * sub[src_d]
+            w_sum += w
+        if w_sum > 0.0:
+            out[d] = (acc / w_sum).astype(np.float32)
+
+    return out, list(HIST_FEATURE_NAMES)
+
+
+def predict_firms_history_heuristic(
+    X_firms: np.ndarray,
+    firms_names: list[str],
+    eval_days: np.ndarray,
+    window_days: int = 7,
+    decay: float = 0.7,
+) -> np.ndarray:
+    """Zero-ML operational analogue of ``predict_burn_persistence`` using FIRMS history.
+
+    Combines day-``t`` (``lag=0``, weight ``1.0``) and strictly prior ``window_days``
+    (``lag=1..window_days``, weight ``decay ** lag``) of own-cell plus damped neighbor
+    FIRMS activity (``firms_active_t + 0.25 * (firms_neighbor_active_cells_t / 8.0)``),
+    normalized by the cumulative weight sum and clipped to ``[0, 1]``.
+    """
+    xf = np.asarray(X_firms, dtype=np.float32)
+    if xf.ndim != 3:
+        raise ValueError(f"Expected 3D (D, N, F) X_firms array, got shape {xf.shape}.")
+    idx_own = firms_names.index("firms_active_t")
+    idx_nei = firms_names.index("firms_neighbor_active_cells_t")
+    days = np.asarray(eval_days, dtype=np.int64)
+    w_max = int(window_days)
+    dec = float(decay)
+
+    sig = (xf[:, :, idx_own] + 0.25 * (xf[:, :, idx_nei] / 8.0)).astype(np.float64)
+    out = np.zeros((len(days), xf.shape[1]), dtype=np.float32)
+
+    for i, d_raw in enumerate(days):
+        d = int(d_raw)
+        acc = np.zeros(xf.shape[1], dtype=np.float64)
+        w_sum = 0.0
+        for lag in range(0, w_max + 1):
+            src_d = d - lag
+            if src_d < 0:
+                break
+            w = dec ** lag
+            acc += w * sig[src_d]
+            w_sum += w
+        if w_sum > 0.0:
+            out[i] = np.clip(acc / w_sum, 0.0, 1.0).astype(np.float32)
+    return out
