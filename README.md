@@ -1,6 +1,6 @@
 # A Hypothesis-Locked Multi-Biome Protocol for Fairly Benchmarking Graph Neural Networks, Convolutional Grids, and Gradient-Boosted Trees in Daily Wildfire Forecasting
 
-**Author:** Esteban Matías Cancino (`Independent Researcher, Tucumán, Argentina`)  
+**Author:** Esteban Matías Cancino (`Independent Researcher, Argentina`)  
 **ORCID:** [0009-0007-2447-1199](https://orcid.org/0009-0007-2447-1199)  
 **Email:** `mat20can@gmail.com`  
 **Repository:** [https://github.com/Drakonosinc/wildfire-gnn-argentina](https://github.com/Drakonosinc/wildfire-gnn-argentina)  
