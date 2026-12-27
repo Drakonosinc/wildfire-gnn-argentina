@@ -33,9 +33,20 @@ def build_main_blinded() -> None:
         text,
         flags=re.S,
     )
-    text = text.replace(
-        r"\href{https://github.com/Drakonosinc/wildfire-gnn-argentina}{https://github.com/Drakonosinc/wildfire-gnn-argentina} (archive and compact Region~1 arrays prepared for public Zenodo release upon publication)",
-        "an anonymized archive provided as Online Resource~2 (\\texttt{ESM\\_2.zip}) for double-anonymous peer review; the public repository and Zenodo DOI will be released upon acceptance",
+    text = re.sub(
+        r"\\noindent\\textbf\{Software and Data Availability:\}.*?(?=\n\n\\noindent\\textbf\{Use of Generative AI:\})",
+        lambda _: (
+            r"\noindent\textbf{Software and Data Availability:} "
+            r"\textit{Software name:} \texttt{wildfire\_gnn}. "
+            r"\textit{Developer and contact:} Anonymous Author(s) (redacted for double-anonymous review). "
+            r"\textit{Year first available:} 2026. "
+            r"\textit{Hardware and software requirements:} Python~3.11--3.13; CPU-only for tabular benchmarks, diagnostics, and 9 \texttt{pytest} unit tests; optional CUDA GPU with PyTorch/PyTorch Geometric (\texttt{[gnn]} extra) and optional \texttt{[ingest]} extra for raw R2--R5 ingestion. "
+            r"\textit{License and cost:} MIT License (free and open source). "
+            r"\textit{Repository:} an anonymized archive is provided as Online Resource~2 (\texttt{ESM\_2.zip}) for double-anonymous peer review; the public repository and Zenodo DOI will be released upon acceptance. "
+            r"\textit{Data availability:} All raw datasets are publicly accessible via NASA FIRMS annual country CSV archives (verified accessible without API key or login), Microsoft Planetary Computer STAC (\texttt{modis-64A1-061}, \texttt{nasadem}), and NASA POWER. Regions~2--5 build end-to-end from credential-free open endpoints; Region~1 Drive mirror IDs are redacted in \texttt{ESM\_2.zip} to avoid exposing account metadata."
+        ),
+        text,
+        flags=re.S,
     )
     (MS / "main_blinded.tex").write_text(text, encoding="utf-8")
     print("Wrote manuscript/main_blinded.tex")
@@ -198,26 +209,43 @@ def build_esm1() -> None:
             f"{_esc(r['slug'])} & {_esc(r['model_a'])} & {_esc(r['model_b'])} & {r['delta_ap']:+.4f} & "
             f"{r['p_ap_7d']:.4f} & {r['p_holm_ap_7d']:.4f} & {r['p_ap_14d']:.4f} & {r['p_holm_ap_14d']:.4f} & {pt} \\\\"
         )
-    lines += [r"\bottomrule\end{tabular}}\caption{Complete 60-contrast paired bootstrap ($B=10{,}000$, BLAS-vectorized exact circular moving blocks) for the exploratory operational 7-day FIRMS history experiment (\texttt{full\_35\_hist}) across all five biomes (WF 2022--2024).}\end{table}"]
+    lines += [r"\bottomrule\end{tabular}}\caption{Per-biome 12-contrast paired bootstrap ($m=12$ per biome; 60 contrasts total across 5 biomes; $B=10{,}000$, BLAS-vectorized exact circular moving blocks) for the exploratory operational 7-day FIRMS history experiment (\texttt{full\_35\_hist}). All 20 \texttt{hist} vs.\ \texttt{full\_35} lifts attain the per-biome Holm floor $p_{\mathrm{Holm}}=0.0012$ ($\le0.006$ under global $m=60$ Holm correction); persistence contrasts in R1 and R4 are non-significant ($p_{\mathrm{Holm}}=0.21$--$1.00$).}\end{table}"]
 
     # Section S7 -> Tables S13..S16 + Fig S2
     lines.append(r"\section*{Section S7: Calibration, Seed Instability, Spatial CV, and Zero-Shot Transfer (Tables S13--S16, Fig.\ S2)}")
 
-    # Table S13: Full 5-biome ROC-AUC / Brier / ECE
+    # Table S13: Full 5-biome ROC-AUC / Brier / ECE (+ raw pre-Platt Brier/ECE for R1)
     m5 = pd.read_csv(TABLES / "five_biome_master_summary.csv")
+    am = pd.read_csv(TABLES / "all_models_summary.csv")
+    raw_map = {
+        "heuristic_firms": "heuristic_firms",
+        "lightgbm_tuned": "lightgbm_full_35",
+        "xgboost_tuned": "xgboost_full_35",
+        "mlp_tuned": "mlp:full_35",
+        "gatv2_full_tuned": "gatv2_full:full_35",
+    }
+    am_idx = am.set_index("model_id")
     key_m = ["fwi_raw", "heuristic_firms", "lightgbm_tuned", "xgboost_tuned", "mlp_tuned", "cnn_3x3_tuned", "gatv2_full_tuned", "persistence_7d"]
     sub_m5 = m5[m5["model_canonical"].isin(key_m)].copy()
     lines += [
         r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
-        r"\begin{tabular}{@{}llccccc@{}}\toprule",
-        r"Biome & Model & AP (Ens.) & ROC-AUC & P@10 (\%) & Brier & ECE$_{15}$ \\ \midrule",
+        r"\begin{tabular}{@{}llccccccc@{}}\toprule",
+        r"Biome & Model & AP (Ens.) & ROC-AUC & P@10 (\%) & Brier$_{\mathrm{raw}}$ & ECE$_{\mathrm{raw}}$ & Brier & ECE$_{15}$ \\ \midrule",
     ]
     for _, r in sub_m5.iterrows():
+        b_raw_s, e_raw_s = "---", "---"
+        if r["biome"] == "region1_cordoba" and r["model_canonical"] in raw_map:
+            mid = raw_map[r["model_canonical"]]
+            if mid in am_idx.index:
+                b_raw_s = f"{am_idx.loc[mid, 'brier_raw']:.5f}"
+                e_raw_s = f"{am_idx.loc[mid, 'ece_raw']:.5f}"
+                if r["model_canonical"] == "gatv2_full_tuned":
+                    e_raw_s += r"$^{\dagger}$"
         lines.append(
             f"{_esc(r['biome'])} & {_esc(r['model_canonical'])} & {r['ap_ensemble']:.4f} & {r['roc_auc']:.4f} & "
-            f"{r['p_at_10']*100:.2f} & {r['brier']:.5f} & {r['ece_15']:.5f} \\\\"
+            f"{r['p_at_10']*100:.2f} & {b_raw_s} & {e_raw_s} & {r['brier']:.5f} & {r['ece_15']:.5f} \\\\"
         )
-    lines += [r"\bottomrule\end{tabular}}\caption{Ensemble discrimination and probability calibration metrics (ROC-AUC, Brier score, and 15-bin ECE; Platt-calibrated for neural models) across all five biomes (WF 2022--2024).}\end{table}"]
+    lines += [r"\bottomrule\end{tabular}}\caption{Ensemble discrimination and probability calibration metrics (ROC-AUC, Brier score, and 15-bin ECE; Platt-calibrated for neural models) across all five biomes (WF 2022--2024). Region~1 pre-Platt raw values (\texttt{Brier}$_{\mathrm{raw}}$, \texttt{ECE}$_{\mathrm{raw}}$) come from \texttt{all\_models\_summary.csv}; $^{\dagger}$indicates the canonical \texttt{batch\_size=16} GATv2 Full run (AP $=0.1671$, raw ECE $0.11708 \to$ Platt ECE $0.00028$).}\end{table}"]
 
     # Table S14: 120-Triplet 3-seed instability
     trip = pd.read_csv(TABLES / "seed_triplet_instability.csv")
