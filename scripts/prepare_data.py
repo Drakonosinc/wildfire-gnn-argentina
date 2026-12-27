@@ -1,65 +1,82 @@
-"""Download Drive data bundles, build aligned FIRMS tensor, and verify dataset integrity."""
+"""Download and verify the Region 1 pre-aligned data bundle from GitHub Release v1.0.0."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
+import urllib.request
+import zipfile
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from wildfire_gnn.data import (  # noqa: E402
-    build_firms_features,
-    download_drive_file,
-    extract_zip_if_needed,
-    load_config,
-    load_gnn_base,
-    sha256_file,
-)
+from wildfire_gnn.data import load_config, load_gnn_base, sha256_file  # noqa: E402
+
+
+def download_release_bundle(url: str, dest: Path, expected_sha256: str) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    req = urllib.request.Request(url, headers={"User-Agent": "wildfire-gnn-prepare-data/1.0"})
+    with urllib.request.urlopen(req, timeout=120) as resp, dest.open("wb") as fh:
+        while True:
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            fh.write(chunk)
+    actual = sha256_file(dest).lower()
+    if actual != expected_sha256.lower():
+        raise ValueError(
+            f"SHA-256 mismatch for {dest.name}: expected {expected_sha256}, got {actual}"
+        )
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-download and re-extract the Region 1 release bundle even if arrays already exist.",
+    )
+    args = parser.parse_args()
+
     cfg = load_config(ROOT / "configs" / "experiment.yaml")
-    raw_dir = ROOT / "data" / "raw"
-    proc_dir = ROOT / "data" / "processed"
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    proc_dir.mkdir(parents=True, exist_ok=True)
+    rel = cfg["region1_release"]
+    bundle_zip = ROOT / "data" / "raw" / "region1_data_bundle.zip"
+    gnn_dir = ROOT / "data" / "raw" / "gnn_model"
+    firms_out = ROOT / "data" / "processed" / "firms_features.npy"
+    x_raw_path = gnn_dir / "X_raw.npy"
 
-    drive_ids = cfg["drive_ids"]
+    if args.force or not (x_raw_path.is_file() and firms_out.is_file()):
+        print(f"1/3 Downloading Region 1 release bundle from:\n    {rel['url']}")
+        download_release_bundle(rel["url"], bundle_zip, rel["sha256"])
+        print(f"    Verified SHA-256: {rel['sha256']}")
 
-    print("1/4 Downloading gnn_model bundle...")
-    gnn_zip = download_drive_file(drive_ids["gnn_model"], raw_dir / "gnn_model_bundle.zip")
-    gnn_dir = extract_zip_if_needed(gnn_zip, raw_dir / "gnn_model")
+        print("2/3 Extracting Region 1 pre-aligned arrays into project data/ directory...")
+        with zipfile.ZipFile(bundle_zip, "r") as zf:
+            zf.extractall(ROOT)
+    else:
+        print("1/3 Region 1 arrays already present locally (use --force to re-download).")
+        print("2/3 Skipping extraction.")
 
-    print("2/4 Downloading MODIS and VIIRS FIRMS historical files...")
-    modis_file = download_drive_file(drive_ids["modis_firms"], raw_dir / "firms_modis_raw.dat")
-    viirs_file = download_drive_file(drive_ids["viirs_firms"], raw_dir / "firms_viirs_raw.dat")
-
-    print("3/4 Downloading reference Walk-Forward & QA bundles...")
-    lgbm_ref_zip = download_drive_file(drive_ids["lgbm_wf_ref_826"], raw_dir / "lgbm_wf_ref_826.zip")
-    lgbm_ref_dir = extract_zip_if_needed(lgbm_ref_zip, raw_dir / "lgbm_wf_ref_826")
-    gatv2_ref_zip = download_drive_file(drive_ids["gatv2_wf_ref_826c"], raw_dir / "gatv2_wf_ref_826c.zip")
-    extract_zip_if_needed(gatv2_ref_zip, raw_dir / "gatv2_wf_ref_826c")
-    qa_zip = download_drive_file(drive_ids["mcd64a1_qa_827"], raw_dir / "mcd64a1_qa_827.zip")
-    extract_zip_if_needed(qa_zip, raw_dir / "mcd64a1_qa_827")
-
-    print("4/4 Loading base tensors & building aligned (D, N, 10) FIRMS feature tensor...")
+    print("3/3 Validating shapes, finiteness, and generating dataset_manifest.json...")
     base = load_gnn_base(gnn_dir, cfg)
-    X_firms, firms_stats = build_firms_features(modis_file, viirs_file, base.input_dates, cfg)
+    x_firms = np.load(firms_out, allow_pickle=False)
 
-    if X_firms.shape != (base.X_base.shape[0], base.X_base.shape[1], 10):
-        raise ValueError(f"Unexpected X_firms shape: {X_firms.shape}")
-    if not np.isfinite(base.X_base).all() or not np.isfinite(X_firms).all():
+    expected_x = (3594, 625, 25)
+    expected_f = (3594, 625, 10)
+    if base.X_base.shape != expected_x:
+        raise ValueError(f"Unexpected X_base shape: {base.X_base.shape} (expected {expected_x})")
+    if x_firms.shape != expected_f:
+        raise ValueError(f"Unexpected X_firms shape: {x_firms.shape} (expected {expected_f})")
+    if not np.isfinite(base.X_base).all() or not np.isfinite(x_firms).all():
         raise ValueError("Non-finite values detected in X_base or X_firms.")
 
-    firms_out = proc_dir / "firms_features.npy"
-    np.save(firms_out, X_firms, allow_pickle=False)
-
     manifest = {
+        "source_release_url": rel["url"],
+        "source_bundle_sha256": rel["sha256"],
         "n_days": int(base.X_base.shape[0]),
         "n_nodes": int(base.X_base.shape[1]),
         "n_edges": int(base.edge_index.shape[1]),
@@ -69,21 +86,14 @@ def main() -> None:
         "target_date_max": str(base.target_dates.max().date()),
         "total_positives": int(base.y.sum()),
         "prevalence": float(base.y.mean()),
-        "firms_stats": firms_stats,
         "firms_features_sha256": sha256_file(firms_out),
     }
-    manifest_out = proc_dir / "dataset_manifest.json"
+    manifest_out = ROOT / "data" / "processed" / "dataset_manifest.json"
+    manifest_out.parent.mkdir(parents=True, exist_ok=True)
     manifest_out.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
     print("\n=== DATASET INTEGRITY SUMMARY ===")
     print(json.dumps(manifest, indent=2))
-
-    # Print reference LightGBM Walk-Forward summary if present
-    summary_candidates = list(lgbm_ref_dir.rglob("*summary*.csv"))
-    if summary_candidates:
-        ref_df = pd.read_csv(summary_candidates[0])
-        print("\n=== NOTEBOOK REFERENCE (8.26 LightGBM Summary) ===")
-        print(ref_df.to_string(index=False))
 
 
 if __name__ == "__main__":

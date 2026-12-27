@@ -28,25 +28,30 @@ def build_main_blinded() -> None:
         flags=re.S,
     )
     text = re.sub(
-        r"\\noindent\\textbf\{Author Contributions:\}.*?\n\n",
-        lambda _: "",
+        r"\\section\*\{Software and data availability\}.*?(?=\\section\*\{CRediT authorship contribution statement\})",
+        lambda _: (
+            "\\section*{Software and data availability}\n"
+            r"\noindent\textbf{Software name:} \texttt{wildfire\_gnn}. "
+            r"\textbf{Developer and contact:} Anonymous Author(s) (redacted for double-anonymous review). "
+            r"\textbf{Year first available:} 2026. "
+            r"\textbf{Availability and license:} MIT License (free and open source). "
+            r"\textbf{Repository:} anonymized archive redacted during double-anonymous review; public repository and Release \texttt{v1.0.0} released upon acceptance."
+            "\n\n"
+        ),
         text,
         flags=re.S,
     )
     text = re.sub(
-        r"\\noindent\\textbf\{Software and Data Availability:\}.*?(?=\n\n\\noindent\\textbf\{Use of Generative AI:\})",
-        lambda _: (
-            r"\noindent\textbf{Software and Data Availability:} "
-            r"\textit{Software name:} \texttt{wildfire\_gnn}. "
-            r"\textit{Developer and contact:} Anonymous Author(s) (redacted for double-anonymous review). "
-            r"\textit{Year first available:} 2026. "
-            r"\textit{Hardware and software requirements:} Python~3.11--3.13; CPU-only for tabular benchmarks, diagnostics, and 9 \texttt{pytest} unit tests; optional CUDA GPU with PyTorch/PyTorch Geometric (\texttt{[gnn]} extra) and optional \texttt{[ingest]} extra for raw R2--R5 ingestion. "
-            r"\textit{License and cost:} MIT License (free and open source). "
-            r"\textit{Repository:} an anonymized archive is provided as Online Resource~2 (\texttt{ESM\_2.zip}) for double-anonymous peer review; the public repository and Zenodo DOI will be released upon acceptance. "
-            r"\textit{Data availability:} All raw datasets are publicly accessible via NASA FIRMS annual country CSV archives (verified accessible without API key or login), Microsoft Planetary Computer STAC (\texttt{modis-64A1-061}, \texttt{nasadem}), and NASA POWER. Regions~2--5 build end-to-end from credential-free open endpoints; Region~1 Drive mirror IDs are redacted in \texttt{ESM\_2.zip} to avoid exposing account metadata."
-        ),
+        r"\\section\*\{CRediT authorship contribution statement\}.*?(?=\\section\*\{Declaration of competing interest\})",
+        lambda _: "",
         text,
         flags=re.S,
+    )
+    text = text.replace(r"(\texttt{commit 25d233c})", r"(version-controlled lockfile)")
+    text = text.replace(r"\texttt{preregistration\_r3\_r4.yaml} (commit \texttt{25d233c})", r"\texttt{preregistration\_r3\_r4.yaml} (version-controlled)")
+    text = text.replace(
+        r"\texttt{region1\_data\_bundle.zip} from GitHub Release \texttt{v1.0.0} (\texttt{prepare\_data.py})",
+        r"\texttt{region1\_\allowbreak data\_\allowbreak bundle.zip} via \texttt{prepare\_\allowbreak data.py}",
     )
     (MS / "main_blinded.tex").write_text(text, encoding="utf-8")
     print("Wrote manuscript/main_blinded.tex")
@@ -82,7 +87,7 @@ def build_esm1() -> None:
         r"\setlength{\parindent}{0pt}",
         r"\begin{document}",
         r"\begin{center}",
-        r"{\Large \textbf{Online Resource 1 (Electronic Supplementary Material)}}\\[0.45em]",
+        r"{\Large \textbf{Supplementary Material}}\\[0.45em]",
         r"{\large A Hypothesis-Locked Multi-Biome Protocol for Fairly Benchmarking Graph Neural Networks, Convolutional Grids, and Gradient-Boosted Trees in Daily Wildfire Forecasting}",
         r"\end{center}",
         r"\vspace{0.4em}",
@@ -172,7 +177,7 @@ def build_esm1() -> None:
             f"{_esc(r['slug'])} & {int(r['year'])} & {int(r['n_days'])} & {int(r['positives']):,} & {r['pos_per_day']:.1f} & "
             f"{r['ap_lgb']:.4f} & {r['ap_cnn']:.4f} & {r['ap_gatv2']:.4f} & {r['delta_gat_lgb']:+.4f} \\\\"
         )
-    lines += [r"\bottomrule\end{tabular}}\caption{Annual \texttt{high\_ge30} AP breakdown across all 12 biome-years (R2--R5 $\times$ 2022--2024). All 12: Spearman $\rho=0.259$ ($p=0.417$); excl.\ R2-2022 ($n=11$): $\rho=0.036$ ($p=0.916$).}\end{table}"]
+    lines += [r"\bottomrule\end{tabular}}\caption{Annual \texttt{high\_ge30} AP breakdown across all 12 biome-years (R2--R5 $\times$ 2022--2024). All 12: Spearman $\rho=0.259$ ($p=0.417$); excl.\ R2-2022 ($n=11$): $\rho=0.036$ ($p=0.915$).}\end{table}"]
     lines += [
         r"\begin{figure}[H]\centering",
         r"\includegraphics[width=\textwidth]{../results/figures/q1/figS1_per_year_heterogeneity.pdf}",

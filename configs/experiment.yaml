@@ -71,13 +71,9 @@ region5_chaco_oriental:
   end_year: 2024
   walkforward_years: [2022, 2023, 2024]
 
-drive_ids:
-  gnn_model: "1TVTaA_E77Uwf_UGOUX9PADc3fqOzKaFV"
-  modis_firms: "1IDd-i_TKVHMH7Tzy3j4cZNQuQLl4MHSk"
-  viirs_firms: "1_K76MzeI65fDPJKx8EQXnsm4I1Cbj5o2"
-  lgbm_wf_ref_826: "1jrFaf1BfclLCBlbUKB2cnB5Rrg15nXqe"
-  gatv2_wf_ref_826c: "1JSCmbD86tIuaWLDbTUOGaUbHnbpo1jC7"
-  mcd64a1_qa_827: "1lXv51c2GPFThgEVZwTegFTxa8WgENqPV"
+region1_release:
+  url: "https://github.com/Drakonosinc/wildfire-gnn-argentina/releases/download/v1.0.0/region1_data_bundle.zip"
+  sha256: "0e429df779ba09562a2ac629fcb70a997a53fd58eeb34b42512e34a0df808fe6"
 
 features:
   base_25:

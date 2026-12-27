@@ -17,7 +17,7 @@ Regions 2–5 are ingested strictly from credential-free open endpoints (NASA FI
 
 ## Core Empirical Findings
 - **Hypothesis-locked confirmatory test (`m=4`, Holm–Bonferroni $\alpha = 0.05$, `high_ge30`):** **`0 / 4` confirmed** for GATv2 superiority (`configs/preregistration_r3_r4.yaml`, locked in local version control prior to ingesting R3 and R4). Tuned `LightGBM` outperformed `GATv2 Full` in **R3 Gran Chaco Seco** (`0.1586` vs. `0.1293`, $p_{\text{Holm4}} = 0.0004$ on both 7d and 14d blocks, $p_t = 6.3\times 10^{-5}$) and was numerically higher in **R4 Delta del Paraná** (`0.4461` vs. `0.4280`, $p_{\text{Holm4}} = 0.0483$ [7d] / `0.0627` [14d], $p_t = 0.0003$).
-- **Exploratory high-density stress test (R5 Chaco Oriental):** With more total positives (`46,643` vs. `44,809`), higher full-period prevalence (`2.928%` vs. `2.813%`), and more `high_ge30` days (`263` vs. `210`)---though intermediate per-day burn density inside `high_ge30` (`27.0` vs. `40.7` pos./day in R2)---both **`LightGBM`** (`0.1575`, $p_{\text{Holm}} = 0.0090/0.0102$) and **`CNN 3×3`** (`0.1616`, $p_{\text{Holm}} = 0.0115/0.0785$) outperformed **`GATv2 Full`** (`0.1439`) inside `high_ge30`. Across the 12 biome-years (R2–R5 × 2022–2024), excluding R2-2022 collapses the density vs. $\Delta$AP correlation to zero (Spearman $\rho = 0.036$, $p = 0.916$), providing no evidence for a monotonic raw-density explanation.
+- **Exploratory high-density stress test (R5 Chaco Oriental):** With more total positives (`46,643` vs. `44,809`), higher full-period prevalence (`2.928%` vs. `2.813%`), and more `high_ge30` days (`263` vs. `210`)---though intermediate per-day burn density inside `high_ge30` (`27.0` vs. `40.7` pos./day in R2)---both **`LightGBM`** (`0.1575`, $p_{\text{Holm}} = 0.0090/0.0102$) and **`CNN 3×3`** (`0.1616`, $p_{\text{Holm}} = 0.0115/0.0785$) outperformed **`GATv2 Full`** (`0.1439`) inside `high_ge30`. Across the 12 biome-years (R2–R5 × 2022–2024), excluding R2-2022 collapses the density vs. $\Delta$AP correlation to zero (Spearman $\rho = 0.036$, $p = 0.915$), providing no evidence for a monotonic raw-density explanation.
 - **Exploratory operational 7-day FIRMS history (`full_35_hist`, 39 features):** Adding four strictly causal exponentially decayed prior-7-day FIRMS channels ($\lambda = 0.7$, lags $t-7\dots t-1$, zero burned-area labels) lifted ensemble AP by **`+20.3%` to `+63.0%` across all 20/20 biome–family pairs** (per-biome $m=12$ Holm floor $p_{\text{Holm}} = 0.0012$; global $m=60$ $p_{\text{Holm}} \le 0.006$; $B = 10{,}000$). Operational `full_35_hist` **numerically exceeded** retrospective 7-day MCD64A1 burn persistence (`persistence_7d`) across all 4 ML families in **R1** (`LightGBM+hist`: `0.2448` vs. `0.1942`) and **R4** (`LightGBM+hist`: `0.3667` vs. `0.3402`; non-significant, $p_{\text{Holm}} = 0.21\text{–}1.00$), and closed `19.7%–46.8%` of the gap in R2, R3, and R5.
 - **10-seed edge ablations, 3-seed instability, and efficiency:** Over 10 shared seeds, edge attributes added no consistent gain over topology-only `GATv2`. Enumerating all $\binom{10}{3} = 120$ 3-seed triplets shows `22.5%` false lifts $\ge +0.005$ in R2 (true 10-seed diff `-0.0007`). The matched residual `CNN 3×3` ran **`12×–24×` faster** than `GATv2 Full` across all five biomes (R1 `14.1×`, R2 `24.3×`, R3 `22.1×`, R4 `15.1×`, R5 `12.1×`).
 - **Thinning controls & frozen 2025–2026 holdout:** Under 5-draw thinning on R2 (`~1,460 → 306.3` days), `LightGBM` stayed stable (`0.1984 → 0.1869–0.1930`), `CNN 3×3` dropped moderately (`0.2308 → 0.1864–0.1926`), and `GATv2 Full` degraded sharply (`0.2360 → 0.1418–0.1751`). On R1's frozen holdout, GBDTs led Top-10 operational hits (`firms_511d`: `92` vs. `54`, $p_{\text{Holm}} = 0.019$; `full_540d`: `92` vs. `58`, $p_{\text{Holm}} = 0.161$).
@@ -43,7 +43,7 @@ paper_gnn/
 │   ├── run_firms_hist_all_biomes.py         # Operational 7-day FIRMS history benchmark (R1–R5 + R1 OOT)
 │   ├── compute_cross_biome_confirmatory.py  # Locked m=4 Holm table, 5-biome master, 120-triplet & density audits
 │   ├── plot_q1_four_biome_figures.py        # Arial TrueType vector figure generator (6 main + 2 ESM figures)
-│   ├── build_esm_and_blinded.py             # Builds anonymized manuscript & Online Resource 1 LaTeX
+│   ├── build_esm_and_blinded.py             # Builds anonymized manuscript & Supplementary Material LaTeX
 │   ├── colab_q1_runner.py                   # Reproducible Colab GPU orchestrator for Q1 multi-biome suite
 │   └── (additional legacy/helper runners)
 ├── src/wildfire_gnn/
@@ -59,8 +59,8 @@ paper_gnn/
 ```
 
 ## Reproducibility Scope
-- **End-to-end executable in this archive:** Open-endpoint ingestion and 10-seed training for **R2–R5** (`src/wildfire_gnn/region2_ingest.py`, `scripts/run_biome_q1_suite.py`), operational 7-day FIRMS history across R2–R5 (`scripts/run_firms_hist_all_biomes.py`), cross-biome confirmatory/master/triplet/density audits (`scripts/compute_cross_biome_confirmatory.py`), all unit tests (`tests/test_pipeline.py`), vector figure generation from frozen CSVs (`scripts/plot_q1_four_biome_figures.py`), and all frozen CSV/JSON tables in `results/tables/`.
-- **Region 1 raw panel download during double-anonymous review:** `scripts/prepare_data.py` downloads pre-aligned Region 1 (Córdoba–San Luis) bundles from Google Drive; those file IDs are redacted (`[REDACTED_GDRIVE_ID]`) in the double-anonymous archive (`ESM_2.zip`) to avoid exposing personal account metadata. Region 1 panels derive from public NASA FIRMS, MODIS MCD64A1, NASADEM, and NASA POWER datasets and will be released publicly upon acceptance.
+- **Full 5-biome reproducibility (R1–R5):** Open-endpoint ingestion and 10-seed training for **R2–R5** (`src/wildfire_gnn/region2_ingest.py`, `scripts/run_biome_q1_suite.py`), operational 7-day FIRMS history across R1–R5 (`scripts/run_firms_hist_all_biomes.py`), cross-biome confirmatory/master/triplet/density audits (`scripts/compute_cross_biome_confirmatory.py`), all unit tests (`tests/test_pipeline.py`), vector figure generation from frozen CSVs (`scripts/plot_q1_four_biome_figures.py`), and all frozen CSV/JSON tables in `results/tables/` are included in this public MIT-licensed repository.
+- **Region 1 pre-aligned arrays (including the 2025–2026 frozen holdout):** `uv run python scripts/prepare_data.py` downloads and SHA-256-verifies `region1_data_bundle.zip` (`26.4 MiB`, built from public NASA FIRMS, MODIS MCD64A1, NASADEM, and NASA POWER datasets) directly from [GitHub Release `v1.0.0`](https://github.com/Drakonosinc/wildfire-gnn-argentina/releases/tag/v1.0.0), enabling full end-to-end reproduction of all five biomes without Google Drive credentials.
 
 ## Quick Start
 ```powershell
@@ -68,6 +68,9 @@ paper_gnn/
 uv sync
 uv run pytest -q
 uv run python scripts/compute_cross_biome_confirmatory.py
+
+# Download and SHA-256-verify Region 1 pre-aligned arrays (26.4 MiB) from Release v1.0.0
+uv run python scripts/prepare_data.py
 
 # Optional: install PyTorch & PyTorch Geometric for GPU neural training scripts
 uv sync --extra gnn
