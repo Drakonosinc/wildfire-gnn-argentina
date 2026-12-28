@@ -293,8 +293,135 @@ def build_esm1() -> None:
         r"\begin{figure}[H]\centering",
         r"\includegraphics[width=\textwidth]{../results/figures/q1/figS2_spatial_cv_and_zeroshot.pdf}",
         r"\caption{Region~1 4-quadrant spatial block CV (a) and cross-biome zero-shot transfer from R1 C\'ordoba--San Luis to R2 Corrientes (b)}\end{figure}",
-        r"\end{document}",
     ]
+
+    # Section S8 -> Tables S17..S22 (Option B Bulletproofing Audits B1-B4)
+    lines.append(r"\section*{Section S8: Data Quality, Sensor Independence, Temporal Alignment, Spatial CV, and Frozen 2025 OOT Audits (Tables S17--S22)}")
+
+    # Table S17: B1a MCD64A1 QA/Uncertainty audit + bootstrap
+    qa_a = pd.read_csv(TABLES / "bulletproof_b1_mcd64a1_qa_audit.csv")
+    qa_b = pd.read_csv(TABLES / "bulletproof_b1_qa_filtered_bootstrap.csv")
+    lines += [
+        r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
+        r"\begin{tabular}{@{}lccccccc@{}}\toprule",
+        r"Biome & Total Burned & QA-Valid & QA-Invalid & $\mathrm{Unc}\le 1\mathrm{d}$ & $\mathrm{Unc}\le 3\mathrm{d}$ & $\mathrm{Unc}\le 5\mathrm{d}$ & $\mathrm{Unc}>5\mathrm{d}$ \\ \midrule",
+    ]
+    for _, r in qa_a.iterrows():
+        lines.append(
+            f"{_esc(r['slug'])} & {int(r['total_burned_cell_days']):,} & {int(r['qa_valid_burned']):,} & {int(r['qa_invalid_burned'])} & "
+            f"{int(r['unc_le_1d']):,} & {int(r['unc_le_3d']):,} & {int(r['unc_le_5d']):,} & {int(r['unc_gt_5d']):,} \\\\"
+        )
+    lines += [r"\bottomrule\end{tabular}}\\[0.5em]\resizebox{\textwidth}{!}{%",
+              r"\begin{tabular}{@{}lllccccc@{}}\toprule",
+              r"Biome (QA+$\mathrm{unc}\le 3\mathrm{d}$) & Model A & Model B & $\Delta$AP & $p_{\mathrm{Holm,7d}}$ & $p_{\mathrm{Holm,14d}}$ & $p_t$ (5s) & \\ \midrule"]
+    for _, r in qa_b.iterrows():
+        pt = f"{r['paired_t_p']:.4f}" if pd.notna(r["paired_t_p"]) else "---"
+        lines.append(
+            f"{_esc(r['biome'])} & {_esc(r['model_a'])} & {_esc(r['model_b'])} & {r['delta_ap']:+.4f} & "
+            f"{r['p_holm_ap_7d']:.4f} & {r['p_holm_ap_14d']:.4f} & {pt} & \\\\"
+        )
+    lines += [r"\bottomrule\end{tabular}}\caption{Audit B1a: MODIS MCD64A1 \texttt{QA} (\texttt{(QA \& 0x03)==0x03}) and \texttt{Burn\_Date\_Uncertainty} distribution (top) and paired $B=10{,}000$ bootstrap after filtering targets to high-certainty events ($\mathrm{unc}\le 3\mathrm{d}$, bottom; 5 shared seeds, WF 2022--2024).}\end{table}"]
+
+    # Table S18: B1b VIIRS-Only (zero-MODIS)
+    vo_s = pd.read_csv(TABLES / "bulletproof_b1_viirs_only_summary.csv")
+    vo_b = pd.read_csv(TABLES / "bulletproof_b1_viirs_only_bootstrap.csv")
+    lines += [
+        r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
+        r"\begin{tabular}{@{}llcccc|lllccc@{}}\toprule",
+        r"Biome & Model & AP & ROC & P@10\% & & Biome & Contrast & $\Delta$AP & $p_{\mathrm{Holm,7d}}$ & $p_{\mathrm{Holm,14d}}$ & $p_t$ \\ \midrule",
+    ]
+    vo_s_sub = vo_s[vo_s["model"] != "persistence_7d"].reset_index(drop=True)
+    vo_b_sub = vo_b.reset_index(drop=True)
+    n_rows = max(len(vo_s_sub), len(vo_b_sub))
+    for i in range(n_rows):
+        left = " &  &  &  &  & "
+        right = " &  &  &  &  & "
+        if i < len(vo_s_sub):
+            r = vo_s_sub.iloc[i]
+            left = f"{_esc(r['biome'])} & {_esc(r['model'])} & {r['ap_ensemble']:.4f} & {r['roc_auc']:.4f} & {r['p_at_10']*100:.2f} & "
+        if i < len(vo_b_sub):
+            r = vo_b_sub.iloc[i]
+            pt = f"{r['paired_t_p']:.4f}" if pd.notna(r["paired_t_p"]) else "---"
+            right = f"{_esc(r['biome'])} & {_esc(r['model_a'])} vs.\\ {_esc(r['model_b'])} & {r['delta_ap']:+.4f} & {r['p_holm_ap_7d']:.4f} & {r['p_holm_ap_14d']:.4f} & {pt}"
+        lines.append(f"{left} & {right} \\\\")
+    lines += [r"\bottomrule\end{tabular}}\caption{Audit B1b: Strictly VIIRS-only (zero-MODIS) predictors across R1, R2, and R4 (5 shared seeds, WF 2022--2024; $B=10{,}000$).}\end{table}"]
+
+    # Table S19: B2a NASA POWER UTC vs LST
+    p_diff = pd.read_csv(TABLES / "bulletproof_b2_power_utc_diff.csv")
+    p_sum = pd.read_csv(TABLES / "bulletproof_b2_power_utc_summary.csv")
+    lines += [
+        r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
+        r"\begin{tabular}{@{}llcc|llccc@{}}\toprule",
+        r"Biome & Variable & $r$ (LST vs.\ UTC) & MAE & Biome & Model (POWER UTC) & AP & ROC & P@10\% \\ \midrule",
+    ]
+    n_rows = max(len(p_diff), len(p_sum))
+    for i in range(n_rows):
+        left = " &  &  & "
+        right = " &  &  &  & "
+        if i < len(p_diff):
+            r = p_diff.iloc[i]
+            left = f"{_esc(r['slug'])} & {_esc(r['variable'])} & {r['pearson_r_lst_vs_utc']:.4f} & {r['mae_lst_vs_utc']:.4f}"
+        if i < len(p_sum):
+            r = p_sum.iloc[i]
+            right = f"{_esc(r['biome'])} & {_esc(r['model'])} & {r['ap_ensemble']:.4f} & {r['roc_auc']:.4f} & {r['p_at_10']*100:.2f}"
+        lines.append(f"{left} & {right} \\\\")
+    lines += [r"\bottomrule\end{tabular}}\caption{Audit B2a: NASA POWER daily \texttt{time-standard=UTC} vs.\ LST agreement (left) and retrained ensemble AP/ROC/P@10 under UTC-aligned meteorology (right; 5 shared seeds, WF 2022--2024).}\end{table}"]
+
+    # Table S20: B2b R1 Causal-Met UTC Cutoff Control
+    b2c = pd.read_csv(TABLES / "bulletproof_b2_utc_cutoff_causal_met.csv")
+    lines += [
+        r"\begin{table}[H]\centering\scriptsize\begin{tabular}{@{}lclcccc@{}}\toprule",
+        r"Cutoff (UTC) & Det. & Met.\ Mode & Model & AP (Ens.) & ROC-AUC & Hits@10 \\ \midrule",
+    ]
+    for _, r in b2c.iterrows():
+        lines.append(
+            f"{int(r['cutoff_utc']):04d} & {int(r['detections_matched']):,} & {_esc(r['met_mode'])} & {_esc(r['model'])} & "
+            f"{r['ap_ensemble']:.4f} & {r['roc_auc']:.4f} & {int(r['hits_at_10'])} \\\\"
+        )
+    lines += [r"\bottomrule\end{tabular}\caption{Audit B2b: Region~1 intra-day UTC FIRMS cutoff control comparing \texttt{full\_35} (with day-$t$ \texttt{lag-0} weather) against strictly causal 30-feature models dropping day-$t$ \texttt{lag-0} meteorology (3 shared seeds, WF 2022--2024).}\end{table}"]
+
+    # Table S21: B3 4-Quadrant Spatial Block CV (R2-R5)
+    b3 = pd.read_csv(TABLES / "bulletproof_b3_spatial_cv_r2_r5.csv")
+    b3p = b3[b3["quadrant"] == "POOLED_4Q"]
+    piv_b3 = b3p.pivot(index="slug", columns="model", values="ap").loc[["corrientes", "chaco_seco", "delta_parana", "chaco_oriental"]]
+    lines += [
+        r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
+        r"\begin{tabular}{@{}lccccccccc@{}}\toprule",
+        r"Biome & Heuristic & LGB day-$t$ & LGB +Hist7d & XGB day-$t$ & XGB +Hist7d & CNN day-$t$ & CNN +Hist7d & GAT day-$t$ & GAT +Hist7d \\ \midrule",
+    ]
+    for sl, r in piv_b3.iterrows():
+        lines.append(
+            f"{_esc(sl)} & {r['heuristic_firms']:.4f} & {r['lightgbm_dayt']:.4f} & {r['lightgbm_hist']:.4f} & "
+            f"{r['xgboost_dayt']:.4f} & {r['xgboost_hist']:.4f} & {r['cnn_3x3_dayt']:.4f} & {r['cnn_3x3_hist']:.4f} & "
+            f"{r['gatv2_full_dayt']:.4f} & {r['gatv2_full_hist']:.4f} \\\\"
+        )
+    lines += [r"\bottomrule\end{tabular}}\caption{Audit B3: 4-quadrant buffered spatial block CV (\texttt{POOLED\_4Q}, 576 unseen-quadrant cells $\times$ 1,096 days; 49-cell central buffer excluded; 3 shared seeds).}\end{table}"]
+
+    # Table S22: B4 Frozen 2025 OOT Holdout (R2-R5)
+    b4s = pd.read_csv(TABLES / "bulletproof_b4_oot2025_summary.csv")
+    b4b = pd.read_csv(TABLES / "bulletproof_b4_oot2025_bootstrap.csv")
+    b4h = pd.read_csv(TABLES / "bulletproof_b4_oot2025_high30.csv")
+    lines += [
+        r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
+        r"\begin{tabular}{@{}llccccc|lllccc@{}}\toprule",
+        r"Biome (Pos.) & Model & AP & ROC & Hits@10 & & Biome & Contrast & $\Delta$AP & $p_{\mathrm{Holm,7d}}$ & $p_{\mathrm{Holm,14d}}$ & $p_{\mathrm{P10,7d}}$ \\ \midrule",
+    ]
+    b4s_r = b4s.reset_index(drop=True)
+    b4b_r = b4b.reset_index(drop=True)
+    n_rows = max(len(b4s_r), len(b4b_r))
+    for i in range(n_rows):
+        left = " &  &  &  &  & "
+        right = " &  &  &  &  & "
+        if i < len(b4s_r):
+            r = b4s_r.iloc[i]
+            left = f"{_esc(r['slug'])} ({int(r['positives'])}) & {_esc(r['model'])} & {r['ap_ensemble']:.4f} & {r['roc_auc']:.4f} & {int(r['hits_at_10'])} & "
+        if i < len(b4b_r):
+            r = b4b_r.iloc[i]
+            right = f"{_esc(r['slug'])} & {_esc(r['model_a'])} vs.\\ {_esc(r['model_b'])} & {r['delta_ap']:+.4f} & {r['p_holm_ap_7d']:.4f} & {r['p_holm_ap_14d']:.4f} & {r['p_p10_7d']:.4f}"
+        lines.append(f"{left} & {right} \\\\")
+    lines += [r"\bottomrule\end{tabular}}\caption{Audit B4: Independent frozen 2025 out-of-time holdout across R2--R5 (365 days/biome; $912{,}500$ new cell-days; 5 shared seeds; $B=10{,}000$ whole-day circular block bootstrap). Models trained strictly on 2018--2024 LST meteorology using fold-2024 causally tuned hyperparameters (zero 2025 leakage).}\end{table}"]
+
+    lines.append(r"\end{document}")
 
     (MS / "ESM_1.tex").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("Wrote manuscript/ESM_1.tex")

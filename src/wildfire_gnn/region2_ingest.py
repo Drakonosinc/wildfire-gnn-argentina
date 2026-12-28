@@ -63,7 +63,10 @@ def _fetch_firms_country(
 
 
 def _fetch_nasa_power_grid(
-    all_dates: pd.DatetimeIndex, reg: dict[str, Any], cache_path: Path
+    all_dates: pd.DatetimeIndex,
+    reg: dict[str, Any],
+    cache_path: Path,
+    time_standard: str | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Fetch 25 block-center daily meteorology series from NASA POWER."""
     lat_min, lat_max = float(reg["lat_min"]), float(reg["lat_max"])
@@ -82,6 +85,7 @@ def _fetch_nasa_power_grid(
     end_s = all_dates.max().strftime("%Y%m%d")
     date_strs = [d.strftime("%Y%m%d") for d in all_dates]
     n_days = len(all_dates)
+    ts_param = f"&time-standard={time_standard}" if time_standard else ""
 
     # [T2M, RH2M, PRECTOTCORR, wind_u, wind_v] per block
     met_block = np.zeros((n_days, n_blocks, 5), dtype=np.float32)
@@ -97,7 +101,7 @@ def _fetch_nasa_power_grid(
                 "https://power.larc.nasa.gov/api/temporal/daily/point?"
                 f"parameters=T2M,RH2M,WS10M,WD10M,PRECTOTCORR&community=RE"
                 f"&longitude={c_lon:.4f}&latitude={c_lat:.4f}"
-                f"&start={start_s}&end={end_s}&format=JSON"
+                f"&start={start_s}&end={end_s}{ts_param}&format=JSON"
             )
             payload = None
             for attempt in range(1, 4):
@@ -489,3 +493,275 @@ def build_corrientes_dataset(
 ) -> tuple[WildfireBaseData, np.ndarray, dict[str, Any]]:
     """Backward-compatible wrapper for Region 2 (Corrientes)."""
     return build_open_region_dataset(cfg, "region2_corrientes", raw_dir, proc_dir)
+
+
+def filter_mcd64a1_qa_uncertainty(
+    burn_grid: np.ndarray,
+    min_unc_grid: np.ndarray,
+    qa_valid_grid: np.ndarray,
+    max_uncertainty_days: int = 3,
+) -> tuple[np.ndarray, dict[str, int]]:
+    """Filter burned cell-days by MCD64A1 QA bits (0x03) and minimum Burn_Date_Uncertainty.
+
+    Per MODIS MCD64A1 Collection 6.1 User Guide:
+      - QA bit 0 (0x01): 1 = valid land pixel
+      - QA bit 1 (0x02): 1 = valid data (sufficient observations)
+    """
+    b = burn_grid.astype(bool)
+    q = qa_valid_grid.astype(bool)
+    u = min_unc_grid.astype(np.int16)
+    filtered = (b & q & (u <= int(max_uncertainty_days))).astype(np.uint8)
+    stats = {
+        "total_burned_cell_days": int(b.sum()),
+        "qa_valid_burned": int((b & q).sum()),
+        "qa_invalid_burned": int((b & ~q).sum()),
+        "unc_le_1d": int((b & q & (u <= 1)).sum()),
+        "unc_le_3d": int((b & q & (u <= 3)).sum()),
+        "unc_le_5d": int((b & q & (u <= 5)).sum()),
+        "unc_gt_5d": int((b & q & (u > 5)).sum()),
+        "filtered_positives": int(filtered.sum()),
+    }
+    return filtered, stats
+
+
+def mcd64a1_qa_valid_mask(qa_arr: np.ndarray) -> np.ndarray:
+    """Return boolean mask where MCD64A1 QA bit 0 (land) and bit 1 (valid data) are both set."""
+    return (np.asarray(qa_arr, dtype=np.uint8) & 0x03) == 0x03
+
+
+def fetch_mcd64a1_qa_uncertainty(
+    all_dates: pd.DatetimeIndex,
+    reg: dict[str, Any],
+    cache_path: Path,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, int]]:
+    """Fetch MCD64A1 Burn_Date, Burn_Date_Uncertainty, and QA layers on the (D, 625) grid.
+
+    When multiple burned pixels fall inside the same (day, cell), records:
+      - ``min_unc_grid[d, c]``: minimum Burn_Date_Uncertainty across burned pixels (255 if unburned)
+      - ``qa_valid_grid[d, c]``: 1 if at least one burned pixel passes ``(QA & 0x03) == 0x03``
+    """
+    if cache_path.is_file():
+        z = np.load(cache_path, allow_pickle=False)
+        burn_grid = z["burn_grid"].astype(np.uint8)
+        min_unc = z["min_unc_grid"].astype(np.uint8)
+        qa_valid = z["qa_valid_grid"].astype(np.uint8)
+        _, stats = filter_mcd64a1_qa_uncertainty(burn_grid, min_unc, qa_valid, max_uncertainty_days=3)
+        return burn_grid, min_unc, qa_valid, stats
+
+    import planetary_computer
+    import pystac_client
+    import rasterio
+    from rasterio.errors import WindowError
+    from rasterio.warp import transform, transform_bounds
+    from rasterio.windows import from_bounds
+
+    lat_min, lat_max = float(reg["lat_min"]), float(reg["lat_max"])
+    lon_min, lon_max = float(reg["lon_min"]), float(reg["lon_max"])
+    grid_n = int(reg["grid_n"])
+    n_nodes = grid_n * grid_n
+
+    catalog = pystac_client.Client.open(PC_STAC_URL, modifier=planetary_computer.sign_inplace)
+    search = catalog.search(
+        collections=["modis-64A1-061"],
+        bbox=[lon_min, lat_min, lon_max, lat_max],
+        datetime=f"{all_dates.min().date()}/{all_dates.max().date()}",
+    )
+    items = list(search.items())
+    print(f"  [MCD64A1 QA] Found {len(items)} monthly tiles for {reg.get('slug', '')}.", flush=True)
+
+    burn_grid = np.zeros((len(all_dates), n_nodes), dtype=np.uint8)
+    min_unc = np.full((len(all_dates), n_nodes), 255, dtype=np.uint8)
+    qa_valid = np.zeros((len(all_dates), n_nodes), dtype=np.uint8)
+    date_to_idx = {d: i for i, d in enumerate(all_dates)}
+
+    for item in items:
+        start_dt = pd.Timestamp(item.properties["start_datetime"]).tz_localize(None).normalize()
+        item_year = int(start_dt.year)
+        href_bd = item.assets["Burn_Date"].href
+        href_unc = item.assets["Burn_Date_Uncertainty"].href
+        href_qa = item.assets["QA"].href
+        with rasterio.open(href_bd) as src:
+            left, bottom, right, top = transform_bounds("EPSG:4326", src.crs, lon_min, lat_min, lon_max, lat_max)
+            win = from_bounds(left, bottom, right, top, src.transform).round_offsets().round_lengths()
+            try:
+                win = win.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
+            except WindowError:
+                continue
+            if win.width <= 0 or win.height <= 0:
+                continue
+            arr = src.read(1, window=win)
+            rr, cc = np.nonzero((arr >= 1) & (arr <= 366))
+            if len(rr) == 0:
+                continue
+            doys = arr[rr, cc].astype(np.int64)
+            xs, ys = src.xy(rr + int(win.row_off), cc + int(win.col_off))
+            lons, lats = transform(src.crs, "EPSG:4326", xs, ys)
+            lons = np.asarray(lons, dtype=np.float64)
+            lats = np.asarray(lats, dtype=np.float64)
+        with rasterio.open(href_unc) as src_u:
+            unc_vals = src_u.read(1, window=win)[rr, cc].astype(np.uint8)
+        with rasterio.open(href_qa) as src_q:
+            qa_vals = src_q.read(1, window=win)[rr, cc].astype(np.uint8)
+
+        in_box = (lats >= lat_min) & (lats <= lat_max) & (lons >= lon_min) & (lons <= lon_max)
+        if not np.any(in_box):
+            continue
+        doys = doys[in_box]
+        cids = assign_grid_cell(lats[in_box], lons[in_box], lat_min, lat_max, lon_min, lon_max, grid_n)
+        unc_vals = unc_vals[in_box]
+        q_ok = mcd64a1_qa_valid_mask(qa_vals[in_box])
+
+        for doy in np.unique(doys):
+            if start_dt.month == 1 and doy > 300:
+                b_year = item_year - 1
+            elif start_dt.month == 12 and doy < 60:
+                b_year = item_year + 1
+            else:
+                b_year = item_year
+            b_date = pd.Timestamp(f"{b_year}-01-01") + pd.Timedelta(days=int(doy) - 1)
+            d_idx = date_to_idx.get(b_date)
+            if d_idx is None:
+                continue
+            dm = doys == doy
+            c_sub = cids[dm]
+            u_sub = unc_vals[dm]
+            q_sub = q_ok[dm]
+            burn_grid[d_idx, np.unique(c_sub)] = 1
+            np.minimum.at(min_unc[d_idx], c_sub, u_sub)
+            if np.any(q_sub):
+                qa_valid[d_idx, np.unique(c_sub[q_sub])] = 1
+
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(cache_path, burn_grid=burn_grid, min_unc_grid=min_unc, qa_valid_grid=qa_valid)
+    _, stats = filter_mcd64a1_qa_uncertainty(burn_grid, min_unc, qa_valid, max_uncertainty_days=3)
+    return burn_grid, min_unc, qa_valid, stats
+
+
+def build_open_region_dataset_extended(
+    cfg: dict[str, Any],
+    region_key: str,
+    raw_dir: str | Path,
+    proc_dir: str | Path,
+    end_year: int = 2025,
+    time_standard: str | None = None,
+    viirs_only: bool = False,
+) -> tuple[WildfireBaseData, np.ndarray, dict[str, Any]]:
+    """Build or load extended open-endpoint dataset (e.g. through 2025, UTC POWER, or VIIRS-only)."""
+    raw_p = Path(raw_dir)
+    proc_p = Path(proc_dir)
+    proc_p.mkdir(parents=True, exist_ok=True)
+    reg = cfg[region_key]
+    slug = str(reg.get("slug", region_key))
+    ts_tag = f"_{time_standard.lower()}" if time_standard else ""
+    v_tag = "_viirsonly" if viirs_only else ""
+    bundle_tag = f"{slug}_{end_year}{ts_tag}{v_tag}"
+    cache_subdir = f"{slug}_ext_cache"
+    bundle_path = proc_p / f"{bundle_tag}_bundle.npz"
+    manifest_path = proc_p / f"{bundle_tag}_manifest.json"
+
+    if bundle_path.is_file() and manifest_path.is_file():
+        z = np.load(bundle_path, allow_pickle=False)
+        input_dates = pd.DatetimeIndex(pd.to_datetime(z["input_dates_ns"], unit="ns")).normalize()
+        target_dates = input_dates + pd.Timedelta(days=1)
+        base = WildfireBaseData(
+            X_base=z["X_base"].astype(np.float32),
+            y=z["y"].astype(np.uint8),
+            wind_uv=z["wind_uv"].astype(np.float32),
+            input_dates=input_dates,
+            target_dates=target_dates,
+            edge_index=z["edge_index"].astype(np.int64),
+            edge_static=z["edge_static"].astype(np.float32),
+            edge_src_point=z["edge_src_point"].astype(np.int64),
+            dir_east=z["dir_east"].astype(np.float32),
+            dir_north=z["dir_north"].astype(np.float32),
+            base_feature_names=list(cfg["features"]["base_25"]),
+            raw_metadata={"region": reg["name"], "slug": bundle_tag},
+        )
+        return base, z["X_firms"].astype(np.float32), json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    start_y = int(reg["start_year"])
+    years = list(range(start_y, int(end_year) + 1))
+    all_dates = pd.date_range(f"{start_y}-01-01", f"{end_year}-12-31", freq="D")
+
+    print(f"\n=== Building Extended {reg['name']} ({bundle_tag}) ===", flush=True)
+    modis_df, viirs_df = _fetch_firms_country(years, raw_p, reg)
+    if viirs_only:
+        modis_df = modis_df.iloc[0:0].copy()
+
+    power_cache = raw_p / cache_subdir / f"power_{slug}_{end_year}{ts_tag}.npz"
+    met_block, imp_block, wind_uv_all = _fetch_nasa_power_grid(
+        all_dates, reg, power_cache, time_standard=time_standard
+    )
+    mcd_cache = raw_p / cache_subdir / f"mcd64a1_{slug}_{end_year}.npz"
+    burn_grid = _fetch_mcd64a1_events(all_dates, reg, mcd_cache)
+    dem_cache = raw_p / ("region2_cache" if slug == "corrientes" else f"{slug}_cache") / f"nasadem_{slug}.npz"
+    elev, slope = _fetch_nasadem_terrain(reg, dem_cache)
+    graph = _build_static_graph(reg, elev)
+
+    valid_idx = np.arange(7, len(all_dates) - 1, dtype=np.int64)
+    input_dates = all_dates[valid_idx]
+    target_dates = input_dates + pd.Timedelta(days=1)
+    n_days = len(input_dates)
+    n_nodes = int(reg["n_nodes"])
+    cell_blocks = graph["cell_block_ids"]
+
+    X_base = np.zeros((n_days, n_nodes, 25), dtype=np.float32)
+    for lag_k, offset in enumerate((0, 1, 3, 7)):
+        b_vals = met_block[valid_idx - offset]
+        X_base[:, :, lag_k * 5 : (lag_k + 1) * 5] = b_vals[:, cell_blocks, :]
+    X_base[:, :, 20] = elev[None, :]
+    X_base[:, :, 21] = slope[None, :]
+    X_base[:, :, 22] = imp_block[valid_idx][:, cell_blocks]
+    doy = input_dates.dayofyear.to_numpy(dtype=np.float64)
+    yr_len = np.where(input_dates.is_leap_year, 366.0, 365.0)
+    angle = 2.0 * np.pi * doy / yr_len
+    X_base[:, :, 23] = np.sin(angle).astype(np.float32)[:, None]
+    X_base[:, :, 24] = np.cos(angle).astype(np.float32)[:, None]
+
+    y = burn_grid[valid_idx + 1].astype(np.uint8)
+    wind_uv = wind_uv_all[valid_idx].astype(np.float32)
+    X_firms, firms_stats = build_firms_features_from_frames(
+        modis_df, viirs_df, input_dates, cfg, region_cfg=reg
+    )
+
+    np.savez_compressed(
+        bundle_path,
+        X_base=X_base,
+        X_firms=X_firms,
+        y=y,
+        wind_uv=wind_uv,
+        input_dates_ns=input_dates.asi8,
+        edge_index=graph["edge_index"],
+        edge_static=graph["edge_static"],
+        edge_src_point=graph["edge_src_point"],
+        dir_east=graph["dir_east"],
+        dir_north=graph["dir_north"],
+    )
+    manifest = {
+        "region_key": region_key,
+        "bundle_tag": bundle_tag,
+        "end_year": int(end_year),
+        "time_standard": time_standard or "LST",
+        "viirs_only": bool(viirs_only),
+        "n_days": int(n_days),
+        "n_nodes": int(n_nodes),
+        "total_positives": int(y.sum()),
+        "prevalence": float(y.mean()),
+        "firms_stats": firms_stats,
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    base = WildfireBaseData(
+        X_base=X_base,
+        y=y,
+        wind_uv=wind_uv,
+        input_dates=input_dates,
+        target_dates=target_dates,
+        edge_index=graph["edge_index"],
+        edge_static=graph["edge_static"],
+        edge_src_point=graph["edge_src_point"],
+        dir_east=graph["dir_east"],
+        dir_north=graph["dir_north"],
+        base_feature_names=list(cfg["features"]["base_25"]),
+        raw_metadata={"region": reg["name"], "slug": bundle_tag},
+    )
+    return base, X_firms, manifest

@@ -1,0 +1,11 @@
+biome,slug,variable,pearson_r_lst_vs_utc,mae_lst_vs_utc
+region2_corrientes,corrientes,T2M,0.996404236236991,0.3866083692115035
+region2_corrientes,corrientes,RH2M,0.9932805721286838,1.1835978058720642
+region2_corrientes,corrientes,PRECTOTCORR,0.9642193470906618,0.7082093077642194
+region2_corrientes,corrientes,wind_u,0.9549914416179416,0.2973958542800607
+region2_corrientes,corrientes,wind_v,0.9603798202923339,0.35991514945545156
+region4_delta_parana,delta_parana,T2M,0.9968663870167764,0.40395791776580275
+region4_delta_parana,delta_parana,RH2M,0.9913890094481072,1.410239651664701
+region4_delta_parana,delta_parana,PRECTOTCORR,0.9566814871188356,0.5886679694912001
+region4_delta_parana,delta_parana,wind_u,0.9640195890898663,0.37212295033331594
+region4_delta_parana,delta_parana,wind_v,0.9557975784329759,0.46962451647463743

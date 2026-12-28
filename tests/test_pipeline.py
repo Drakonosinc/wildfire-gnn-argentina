@@ -343,3 +343,28 @@ def test_firms_history_features_strictly_causal() -> None:
     assert heur[0, 3] == 0.0
     assert heur[0, 0] > heur[0, 1] > heur[0, 2] > 0.0
     assert 0.0 <= float(heur.min()) and float(heur.max()) <= 1.0
+
+
+def test_mcd64a1_qa_bitmask_logic() -> None:
+    from wildfire_gnn.region2_ingest import (
+        filter_mcd64a1_qa_uncertainty,
+        mcd64a1_qa_valid_mask,
+    )
+
+    qa = np.array([0x00, 0x01, 0x02, 0x03, 0x07, 0x13, 0x12], dtype=np.uint8)
+    mask = mcd64a1_qa_valid_mask(qa)
+    assert mask.tolist() == [False, False, False, True, True, True, False]
+
+    burn = np.array([[1, 1, 1, 1, 1, 0]], dtype=np.uint8)
+    unc = np.array([[1, 3, 5, 8, 1, 255]], dtype=np.uint8)
+    qa_ok = np.array([[1, 1, 1, 1, 0, 0]], dtype=np.uint8)
+    filt, stats = filter_mcd64a1_qa_uncertainty(burn, unc, qa_ok, max_uncertainty_days=3)
+    assert filt.tolist() == [[1, 1, 0, 0, 0, 0]]
+    assert stats["total_burned_cell_days"] == 5
+    assert stats["qa_valid_burned"] == 4
+    assert stats["qa_invalid_burned"] == 1
+    assert stats["unc_le_1d"] == 1
+    assert stats["unc_le_3d"] == 2
+    assert stats["unc_le_5d"] == 3
+    assert stats["unc_gt_5d"] == 1
+    assert stats["filtered_positives"] == 2
