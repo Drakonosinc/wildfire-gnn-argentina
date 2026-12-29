@@ -506,6 +506,9 @@ def filter_mcd64a1_qa_uncertainty(
     Per MODIS MCD64A1 Collection 6.1 User Guide:
       - QA bit 0 (0x01): 1 = valid land pixel
       - QA bit 1 (0x02): 1 = valid data (sufficient observations)
+    Note: ``fetch_mcd64a1_qa_uncertainty`` computes ``min_unc_grid`` strictly over
+    QA-valid pixels (joint pixel-level aggregation) so invalid low-uncertainty pixels
+    can never pair with valid high-uncertainty pixels in the same cell.
     """
     b = burn_grid.astype(bool)
     q = qa_valid_grid.astype(bool)
@@ -516,6 +519,7 @@ def filter_mcd64a1_qa_uncertainty(
         "qa_valid_burned": int((b & q).sum()),
         "qa_invalid_burned": int((b & ~q).sum()),
         "unc_le_1d": int((b & q & (u <= 1)).sum()),
+        "unc_le_2d": int((b & q & (u <= 2)).sum()),
         "unc_le_3d": int((b & q & (u <= 3)).sum()),
         "unc_le_5d": int((b & q & (u <= 5)).sum()),
         "unc_gt_5d": int((b & q & (u > 5)).sum()),
@@ -529,6 +533,52 @@ def mcd64a1_qa_valid_mask(qa_arr: np.ndarray) -> np.ndarray:
     return (np.asarray(qa_arr, dtype=np.uint8) & 0x03) == 0x03
 
 
+def aggregate_mcd64a1_pixels_for_day(
+    cids: np.ndarray,
+    unc_vals: np.ndarray,
+    qa_vals: np.ndarray,
+    burn_row: np.ndarray,
+    min_unc_row: np.ndarray,
+    qa_valid_row: np.ndarray,
+) -> dict[str, int]:
+    """Jointly aggregate burned MCD64A1 pixels for one day onto grid rows.
+
+    Applies ``(QA & 0x03) == 0x03`` at the 500 m pixel level BEFORE computing the
+    cell-level minimum ``Burn_Date_Uncertainty`` so an invalid low-uncertainty pixel
+    cannot satisfy the threshold on behalf of a valid high-uncertainty pixel.
+    Also returns pixel-level QA bit 0--3 diagnostic counts.
+    """
+    c_arr = np.asarray(cids, dtype=np.int64)
+    u_arr = np.asarray(unc_vals, dtype=np.uint8)
+    q_arr = np.asarray(qa_vals, dtype=np.uint8)
+    if c_arr.size == 0:
+        return {
+            "total_burned_pixels": 0,
+            "qa_valid_pixels": 0,
+            "qa_invalid_pixels": 0,
+            "qa_bit2_shortened_period_pixels": 0,
+            "qa_bit3_relabelled_pixels": 0,
+        }
+
+    burn_row[np.unique(c_arr)] = 1
+    q_ok = mcd64a1_qa_valid_mask(q_arr)
+    if np.any(q_ok):
+        c_ok = c_arr[q_ok]
+        u_ok = u_arr[q_ok]
+        qa_valid_row[np.unique(c_ok)] = 1
+        np.minimum.at(min_unc_row, c_ok, u_ok)
+
+    n_total = int(c_arr.size)
+    n_valid = int(q_ok.sum())
+    return {
+        "total_burned_pixels": n_total,
+        "qa_valid_pixels": n_valid,
+        "qa_invalid_pixels": n_total - n_valid,
+        "qa_bit2_shortened_period_pixels": int(((q_arr & 0x04) != 0).sum()),
+        "qa_bit3_relabelled_pixels": int(((q_arr & 0x08) != 0).sum()),
+    }
+
+
 def fetch_mcd64a1_qa_uncertainty(
     all_dates: pd.DatetimeIndex,
     reg: dict[str, Any],
@@ -536,17 +586,26 @@ def fetch_mcd64a1_qa_uncertainty(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, int]]:
     """Fetch MCD64A1 Burn_Date, Burn_Date_Uncertainty, and QA layers on the (D, 625) grid.
 
-    When multiple burned pixels fall inside the same (day, cell), records:
-      - ``min_unc_grid[d, c]``: minimum Burn_Date_Uncertainty across burned pixels (255 if unburned)
+    Applies joint pixel-level QA+uncertainty aggregation (``schema_version == 2``):
+      - ``min_unc_grid[d, c]``: minimum ``Burn_Date_Uncertainty`` strictly across
+        burned pixels passing ``(QA & 0x03) == 0x03`` (255 if none pass)
       - ``qa_valid_grid[d, c]``: 1 if at least one burned pixel passes ``(QA & 0x03) == 0x03``
+      - Also tracks pixel-level QA bits 0--3 (valid/invalid, bit 2 shortened period,
+        bit 3 contextual relabelling). Older caches without ``schema_version == 2``
+        are rebuilt automatically.
     """
     if cache_path.is_file():
         z = np.load(cache_path, allow_pickle=False)
-        burn_grid = z["burn_grid"].astype(np.uint8)
-        min_unc = z["min_unc_grid"].astype(np.uint8)
-        qa_valid = z["qa_valid_grid"].astype(np.uint8)
-        _, stats = filter_mcd64a1_qa_uncertainty(burn_grid, min_unc, qa_valid, max_uncertainty_days=3)
-        return burn_grid, min_unc, qa_valid, stats
+        schema_ver = int(z["schema_version"]) if "schema_version" in z.files else 1
+        if schema_ver == 2 and "pixel_stats_json" in z.files:
+            burn_grid = z["burn_grid"].astype(np.uint8)
+            min_unc = z["min_unc_grid"].astype(np.uint8)
+            qa_valid = z["qa_valid_grid"].astype(np.uint8)
+            pixel_stats = json.loads(str(z["pixel_stats_json"].item()))
+            _, stats = filter_mcd64a1_qa_uncertainty(burn_grid, min_unc, qa_valid, max_uncertainty_days=3)
+            stats.update(pixel_stats)
+            return burn_grid, min_unc, qa_valid, stats
+        print(f"  [MCD64A1 QA] Rebuilding legacy cache (schema_version={schema_ver}): {cache_path}", flush=True)
 
     import planetary_computer
     import pystac_client
@@ -567,11 +626,18 @@ def fetch_mcd64a1_qa_uncertainty(
         datetime=f"{all_dates.min().date()}/{all_dates.max().date()}",
     )
     items = list(search.items())
-    print(f"  [MCD64A1 QA] Found {len(items)} monthly tiles for {reg.get('slug', '')}.", flush=True)
+    print(f"  [MCD64A1 QA v2] Found {len(items)} monthly tiles for {reg.get('slug', '')}.", flush=True)
 
     burn_grid = np.zeros((len(all_dates), n_nodes), dtype=np.uint8)
     min_unc = np.full((len(all_dates), n_nodes), 255, dtype=np.uint8)
     qa_valid = np.zeros((len(all_dates), n_nodes), dtype=np.uint8)
+    pixel_stats = {
+        "total_burned_pixels": 0,
+        "qa_valid_pixels": 0,
+        "qa_invalid_pixels": 0,
+        "qa_bit2_shortened_period_pixels": 0,
+        "qa_bit3_relabelled_pixels": 0,
+    }
     date_to_idx = {d: i for i, d in enumerate(all_dates)}
 
     for item in items:
@@ -609,7 +675,7 @@ def fetch_mcd64a1_qa_uncertainty(
         doys = doys[in_box]
         cids = assign_grid_cell(lats[in_box], lons[in_box], lat_min, lat_max, lon_min, lon_max, grid_n)
         unc_vals = unc_vals[in_box]
-        q_ok = mcd64a1_qa_valid_mask(qa_vals[in_box])
+        qa_sub_all = qa_vals[in_box]
 
         for doy in np.unique(doys):
             if start_dt.month == 1 and doy > 300:
@@ -623,17 +689,28 @@ def fetch_mcd64a1_qa_uncertainty(
             if d_idx is None:
                 continue
             dm = doys == doy
-            c_sub = cids[dm]
-            u_sub = unc_vals[dm]
-            q_sub = q_ok[dm]
-            burn_grid[d_idx, np.unique(c_sub)] = 1
-            np.minimum.at(min_unc[d_idx], c_sub, u_sub)
-            if np.any(q_sub):
-                qa_valid[d_idx, np.unique(c_sub[q_sub])] = 1
+            day_px = aggregate_mcd64a1_pixels_for_day(
+                cids[dm],
+                unc_vals[dm],
+                qa_sub_all[dm],
+                burn_grid[d_idx],
+                min_unc[d_idx],
+                qa_valid[d_idx],
+            )
+            for k, v in day_px.items():
+                pixel_stats[k] += v
 
     cache_path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(cache_path, burn_grid=burn_grid, min_unc_grid=min_unc, qa_valid_grid=qa_valid)
+    np.savez_compressed(
+        cache_path,
+        schema_version=np.int32(2),
+        pixel_stats_json=np.array(json.dumps(pixel_stats)),
+        burn_grid=burn_grid,
+        min_unc_grid=min_unc,
+        qa_valid_grid=qa_valid,
+    )
     _, stats = filter_mcd64a1_qa_uncertainty(burn_grid, min_unc, qa_valid, max_uncertainty_days=3)
+    stats.update(pixel_stats)
     return burn_grid, min_unc, qa_valid, stats
 
 

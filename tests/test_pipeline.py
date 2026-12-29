@@ -364,7 +364,57 @@ def test_mcd64a1_qa_bitmask_logic() -> None:
     assert stats["qa_valid_burned"] == 4
     assert stats["qa_invalid_burned"] == 1
     assert stats["unc_le_1d"] == 1
+    assert stats["unc_le_2d"] == 1
     assert stats["unc_le_3d"] == 2
     assert stats["unc_le_5d"] == 3
     assert stats["unc_gt_5d"] == 1
     assert stats["filtered_positives"] == 2
+
+
+def test_mcd64a1_pixel_joint_qa_unc_aggregation() -> None:
+    from wildfire_gnn.region2_ingest import (
+        aggregate_mcd64a1_pixels_for_day,
+        filter_mcd64a1_qa_uncertainty,
+    )
+
+    n_nodes = 4
+    burn_row = np.zeros(n_nodes, dtype=np.uint8)
+    min_unc_row = np.full(n_nodes, 255, dtype=np.uint8)
+    qa_valid_row = np.zeros(n_nodes, dtype=np.uint8)
+
+    # Auditor counterexample:
+    # - Cell 0: Pixel A (QA=0x01 invalid, unc=1) + Pixel B (QA=0x03 valid, unc=8)
+    #   -> MUST record qa_valid[0]=1, min_unc[0]=8 (NOT 1!), failing unc<=3.
+    # - Cell 1: Pixel C (QA=0x0F bits 0,1,2,3 set, unc=2)
+    #   -> MUST pass unc<=2 and unc<=3, fail unc<=1, count bit2 & bit3.
+    # - Cell 2: Pixel D (QA=0x00 invalid, unc=1)
+    #   -> MUST record qa_valid[2]=0, min_unc[2]=255, count invalid pixel.
+    cids = np.array([0, 0, 1, 2], dtype=np.int64)
+    unc_vals = np.array([1, 8, 2, 1], dtype=np.uint8)
+    qa_vals = np.array([0x01, 0x03, 0x0F, 0x00], dtype=np.uint8)
+
+    px = aggregate_mcd64a1_pixels_for_day(cids, unc_vals, qa_vals, burn_row, min_unc_row, qa_valid_row)
+    assert burn_row.tolist() == [1, 1, 1, 0]
+    assert qa_valid_row.tolist() == [1, 1, 0, 0]
+    assert min_unc_row.tolist() == [8, 2, 255, 255]
+    assert px == {
+        "total_burned_pixels": 4,
+        "qa_valid_pixels": 2,
+        "qa_invalid_pixels": 2,
+        "qa_bit2_shortened_period_pixels": 1,
+        "qa_bit3_relabelled_pixels": 1,
+    }
+
+    f1, st1 = filter_mcd64a1_qa_uncertainty(burn_row[None, :], min_unc_row[None, :], qa_valid_row[None, :], 1)
+    f2, _ = filter_mcd64a1_qa_uncertainty(burn_row[None, :], min_unc_row[None, :], qa_valid_row[None, :], 2)
+    f3, _ = filter_mcd64a1_qa_uncertainty(burn_row[None, :], min_unc_row[None, :], qa_valid_row[None, :], 3)
+    assert f1.tolist() == [[0, 0, 0, 0]]
+    assert f2.tolist() == [[0, 1, 0, 0]]
+    assert f3.tolist() == [[0, 1, 0, 0]]
+    assert st1["total_burned_cell_days"] == 3
+    assert st1["qa_valid_burned"] == 2
+    assert st1["qa_invalid_burned"] == 1
+    assert st1["unc_le_1d"] == 0
+    assert st1["unc_le_2d"] == 1
+    assert st1["unc_le_3d"] == 1
+    assert st1["unc_gt_5d"] == 1

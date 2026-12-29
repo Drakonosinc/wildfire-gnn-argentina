@@ -276,7 +276,7 @@ def _r1_canonical_hps(cfg: dict[str, Any]) -> dict[str, dict[int, dict[str, Any]
 
 
 def run_audit_b1_qa(cfg: dict[str, Any], device: torch.device, tables_dir: Path, n_boot: int) -> None:
-    print("\n================ AUDIT B1a: MCD64A1 QA/Uncertainty (R2, R4) ================", flush=True)
+    print("\n================ AUDIT B1a: MCD64A1 Joint Pixel QA/Unc (R2, R4; <=1d,2d,3d) ================", flush=True)
     seeds_5 = [int(s) for s in cfg["evaluation"]["seeds"]]
     raw_dir = ROOT / "data" / "raw"
     proc_dir = ROOT / "data" / "processed"
@@ -290,20 +290,23 @@ def run_audit_b1_qa(cfg: dict[str, Any], device: torch.device, tables_dir: Path,
         cache_p = raw_dir / f"{slug}_qa_cache" / f"mcd64a1_qa_{slug}.npz"
         burn_g, min_unc, qa_ok, stats = fetch_mcd64a1_qa_uncertainty(all_dates, reg, cache_p)
         qa_audit_rows.append({"biome": rkey, "slug": slug, **stats})
-        print(f"  [B1 QA {slug}] {stats}", flush=True)
+        print(f"  [B1 QA v2 {slug}] {stats}", flush=True)
 
-        y_qa3_full, _ = filter_mcd64a1_qa_uncertainty(burn_g, min_unc, qa_ok, max_uncertainty_days=3)
         valid_idx = np.arange(7, len(all_dates) - 1, dtype=np.int64)
-        base_qa3 = _with_y(base, y_qa3_full[valid_idx + 1])
         hps = _load_tuning_hps(tables_dir, slug)
-        ds, db = _run_wf_dayt_and_hist("qa_valid_unc_le3d", rkey, base_qa3, X_firms, cfg, hps, device, seeds_5, n_boot)
-        qa_sum_list.append(ds)
-        qa_boot_list.append(db)
+        for max_unc in (1, 2, 3):
+            y_qa_full, st_thr = filter_mcd64a1_qa_uncertainty(burn_g, min_unc, qa_ok, max_uncertainty_days=max_unc)
+            tag = f"qa_valid_unc_le{max_unc}d"
+            print(f"  [B1 QA v2 {slug}] threshold<= {max_unc}d -> positives={st_thr['filtered_positives']}", flush=True)
+            base_qa = _with_y(base, y_qa_full[valid_idx + 1])
+            ds, db = _run_wf_dayt_and_hist(tag, rkey, base_qa, X_firms, cfg, hps, device, seeds_5, n_boot)
+            qa_sum_list.append(ds)
+            qa_boot_list.append(db)
 
     pd.DataFrame(qa_audit_rows).to_csv(tables_dir / "bulletproof_b1_mcd64a1_qa_audit.csv", index=False)
     pd.concat(qa_sum_list, ignore_index=True).to_csv(tables_dir / "bulletproof_b1_qa_filtered_summary.csv", index=False)
     pd.concat(qa_boot_list, ignore_index=True).to_csv(tables_dir / "bulletproof_b1_qa_filtered_bootstrap.csv", index=False)
-    print("  [B1a] Saved all QA CSVs.", flush=True)
+    print("  [B1a] Saved all joint-pixel multi-threshold QA CSVs.", flush=True)
 
 
 def run_audit_b1_viirs(cfg: dict[str, Any], device: torch.device, tables_dir: Path, n_boot: int) -> None:
@@ -932,8 +935,53 @@ def run_audit_b3_fixed(cfg: dict[str, Any], device: torch.device, tables_dir: Pa
     print("  [B3] Saved bulletproof_b3_spatial_cv_r2_r5.csv.", flush=True)
 
 
+def _bootstrap_8_contrasts(
+    y_eval: np.ndarray,
+    d_eval: pd.DatetimeIndex,
+    ens_preds: dict[str, np.ndarray],
+    seed_preds: dict[str, list[np.ndarray]],
+    n_boot: int,
+    meta: dict[str, Any],
+) -> pd.DataFrame:
+    """Compute paired B=10,000 circular-block bootstrap + seed stats + local m=8 Holm."""
+    rows = []
+    for ma, mb in CONTRASTS_8:
+        b7 = _paired_block_bootstrap_fast(y_eval, ens_preds[ma], ens_preds[mb], d_eval, 10, n_boot, 7, 42)
+        b14 = _paired_block_bootstrap_fast(y_eval, ens_preds[ma], ens_preds[mb], d_eval, 10, n_boot, 14, 42)
+        aps_a = [float(average_precision_score(y_eval.ravel(), p.ravel())) for p in seed_preds[ma]]
+        aps_b = [float(average_precision_score(y_eval.ravel(), p.ravel())) for p in seed_preds[mb]]
+        rows.append({
+            **meta, "model_a": ma, "model_b": mb,
+            "ap_a": b7["ap_a"], "ap_b": b7["ap_b"], "delta_ap": b7["delta_ap"],
+            "ci95_low_7d": b7["delta_ap_ci_low"], "ci95_high_7d": b7["delta_ap_ci_high"],
+            "p_ap_7d": b7["p_value_ap"], "p_ap_14d": b14["p_value_ap"],
+            "delta_p10": b7["delta_p_at_10"], "p_p10_7d": b7["p_value_p_at_10"],
+            **_seed_paired_stats(aps_a, aps_b),
+        })
+    dfb = pd.DataFrame(rows)
+    dfb["p_holm_ap_7d"] = holm_bonferroni(dfb["p_ap_7d"].to_numpy())
+    dfb["p_holm_ap_14d"] = holm_bonferroni(dfb["p_ap_14d"].to_numpy())
+    return dfb
+
+
+def _add_global_holm(df: pd.DataFrame, group_cols: list[str] | None = None) -> pd.DataFrame:
+    """Append global cross-biome Holm-Bonferroni columns (e.g. m=32 across 4 biomes x 8 contrasts)."""
+    out = df.copy()
+    if group_cols is None:
+        out["p_holm_global32_ap_7d"] = holm_bonferroni(out["p_ap_7d"].to_numpy())
+        out["p_holm_global32_ap_14d"] = holm_bonferroni(out["p_ap_14d"].to_numpy())
+        return out
+    out["p_holm_global32_ap_7d"] = np.nan
+    out["p_holm_global32_ap_14d"] = np.nan
+    for _, idx in out.groupby(group_cols).groups.items():
+        idx_arr = list(idx)
+        out.loc[idx_arr, "p_holm_global32_ap_7d"] = holm_bonferroni(out.loc[idx_arr, "p_ap_7d"].to_numpy())
+        out.loc[idx_arr, "p_holm_global32_ap_14d"] = holm_bonferroni(out.loc[idx_arr, "p_ap_14d"].to_numpy())
+    return out
+
+
 def run_audit_b4(cfg: dict[str, Any], device: torch.device, tables_dir: Path, n_boot: int) -> None:
-    print("\n================ AUDIT B4: Frozen 2025 OOT Holdout (R2-R5) ================", flush=True)
+    print("\n================ AUDIT B4: Exploratory Frozen 2025 OOT Holdout (R2-R5, Full Inference + QA) ================", flush=True)
     raw_dir = ROOT / "data" / "raw"
     proc_dir = ROOT / "data" / "processed"
     firms_names = list(cfg["features"]["firms_own_7"]) + list(cfg["features"]["firms_neighbor_3"])
@@ -941,9 +989,13 @@ def run_audit_b4(cfg: dict[str, Any], device: torch.device, tables_dir: Path, n_
     seeds_5 = [int(s) for s in cfg["evaluation"]["seeds"]]
     bs_cuda = 64 if device.type == "cuda" else 8
 
-    sum_rows, h30_rows, boot_dfs = [], [], []
+    sum_rows, h30_rows, boot_dfs, h30_boot_dfs = [], [], [], []
+    qa_audit_rows, qa_sum_rows, qa_boot_dfs = [], [], []
+    dates_2025 = pd.date_range("2025-01-01", "2025-12-31", freq="D")
+
     for rkey in ("region2_corrientes", "region3_chaco_seco", "region4_delta_parana", "region5_chaco_oriental"):
         slug = BIOME_SLUGS[rkey]
+        reg = cfg[rkey]
         base, X_firms, _ = build_open_region_dataset_extended(cfg, rkey, raw_dir, proc_dir, end_year=2025, time_standard=None, viirs_only=False)
         hps = _load_tuning_hps(tables_dir, slug)
         # Strictly causal: reuse fold-2024 tuned HPs (tuned on 2023 inner val, zero 2025 leakage)
@@ -978,14 +1030,15 @@ def run_audit_b4(cfg: dict[str, Any], device: torch.device, tables_dir: Path, n_
         c35 = _prepare_fold_gpu_cache(X_35, base, tr_days, va_days, ev_days, n_35, cfg, device)
         c39 = _prepare_fold_gpu_cache(X_39, base, tr_days, va_days, ev_days, n_39, cfg, device)
 
-        ens_preds: dict[str, np.ndarray] = {}
-        seed_preds: dict[str, list[np.ndarray]] = {}
-        for mname, kind, nf in (
+        specs_8 = (
             ("lightgbm_dayt", "lgb", 35), ("lightgbm_hist", "lgb", 39),
             ("xgboost_dayt", "xgb", 35), ("xgboost_hist", "xgb", 39),
             ("cnn_3x3_dayt", "cnn", 35), ("cnn_3x3_hist", "cnn", 39),
             ("gatv2_full_dayt", "gat", 35), ("gatv2_full_hist", "gat", 39),
-        ):
+        )
+        ens_preds: dict[str, np.ndarray] = {}
+        seed_preds: dict[str, list[np.ndarray]] = {}
+        for mname, kind, nf in specs_8:
             X_u = X_35 if nf == 35 else X_39
             c_u = c35 if nf == 35 else c39
             sp_l = []
@@ -1015,26 +1068,14 @@ def run_audit_b4(cfg: dict[str, Any], device: torch.device, tables_dir: Path, n_
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-        # Global 2025 bootstrap
-        b_rows = []
-        for ma, mb in CONTRASTS_8:
-            b7 = _paired_block_bootstrap_fast(y_ev, ens_preds[ma], ens_preds[mb], d_ev, 10, n_boot, 7, 42)
-            b14 = _paired_block_bootstrap_fast(y_ev, ens_preds[ma], ens_preds[mb], d_ev, 10, n_boot, 14, 42)
-            aps_a = [float(average_precision_score(y_ev.ravel(), p.ravel())) for p in seed_preds[ma]]
-            aps_b = [float(average_precision_score(y_ev.ravel(), p.ravel())) for p in seed_preds[mb]]
-            b_rows.append({
-                "biome": rkey, "slug": slug, "window": "oot_2025", "model_a": ma, "model_b": mb,
-                "ap_a": b7["ap_a"], "ap_b": b7["ap_b"], "delta_ap": b7["delta_ap"],
-                "p_ap_7d": b7["p_value_ap"], "p_ap_14d": b14["p_value_ap"],
-                "delta_p10": b7["delta_p_at_10"], "p_p10_7d": b7["p_value_p_at_10"],
-                **_seed_paired_stats(aps_a, aps_b),
-            })
-        dfb = pd.DataFrame(b_rows)
-        dfb["p_holm_ap_7d"] = holm_bonferroni(dfb["p_ap_7d"].to_numpy())
-        dfb["p_holm_ap_14d"] = holm_bonferroni(dfb["p_ap_14d"].to_numpy())
+        # Global 2025 bootstrap (with 95% CIs + per-biome m=8 Holm; global m=32 added after loop)
+        dfb = _bootstrap_8_contrasts(
+            y_ev, d_ev, ens_preds, seed_preds, n_boot,
+            {"biome": rkey, "slug": slug, "window": "oot_2025"},
+        )
         boot_dfs.append(dfb)
 
-        # high_ge30 2025 stratum
+        # high_ge30 2025 stratum + full B=10,000 paired bootstrap inference!
         idx_own = firms_names.index("firms_active_t")
         fc = (X_firms[ev_days, :, idx_own] > 0).sum(axis=1)
         hmask = fc >= 30
@@ -1045,13 +1086,129 @@ def run_audit_b4(cfg: dict[str, Any], device: torch.device, tables_dir: Path, n_
                     "biome": rkey, "slug": slug, "n_days": int(hmask.sum()), "positives": int(y_ev[hmask].sum()),
                     "model": mname, "ap_ensemble": float(hm["ap"]), "hits_at_10": int(hm["hits_at_10"]),
                 })
-            print(f"  [B4 OOT-2025 high_ge30 {slug}] days={int(hmask.sum())} pos={int(y_ev[hmask].sum())}", flush=True)
+            ens_h = {k: v[hmask] for k, v in ens_preds.items()}
+            seed_h = {k: [p[hmask] for p in v] for k, v in seed_preds.items()}
+            df_hb = _bootstrap_8_contrasts(
+                y_ev[hmask], d_ev[hmask], ens_h, seed_h, n_boot,
+                {"biome": rkey, "slug": slug, "window": "oot_2025_high_ge30", "n_days": int(hmask.sum()), "positives": int(y_ev[hmask].sum())},
+            )
+            h30_boot_dfs.append(df_hb)
+            print(f"  [B4 OOT-2025 high_ge30 {slug}] days={int(hmask.sum())} pos={int(y_ev[hmask].sum())} (bootstrapped)", flush=True)
 
+        # QA-harmonized 2025 target audit (pixel-level joint QA+unc, schema_version=2)
+        qa25_cache = raw_dir / f"{slug}_qa_cache" / f"mcd64a1_qa_{slug}_2025.npz"
+        burn25, unc25, qa25, st25 = fetch_mcd64a1_qa_uncertainty(dates_2025, reg, qa25_cache)
+        qa_audit_rows.append({"biome": rkey, "slug": slug, "year": 2025, **st25})
+        print(f"  [B4 2025 QA v2 {slug}] {st25}", flush=True)
+
+        d25_idx_map = {d: i for i, d in enumerate(dates_2025)}
+        ev_qa_pos = np.array([d25_idx_map[pd.Timestamp(d).normalize()] for d in d_ev], dtype=np.int64)
+        for max_u in (1, 3):
+            y25_flt, _ = filter_mcd64a1_qa_uncertainty(burn25, unc25, qa25, max_uncertainty_days=max_u)
+            y_ev_q = y25_flt[ev_qa_pos]
+            tag_q = f"qa_eval_only_unc_le{max_u}d"
+            for mname, parr in [("persistence_7d", p_per), *ens_preds.items()]:
+                qm = compute_fold_metrics(y_ev_q, parr, d_ev, n_nodes=625, top_k=(10,))
+                qa_sum_rows.append({
+                    "tag": tag_q, "biome": rkey, "slug": slug, "n_days": len(y_ev_q),
+                    "positives": int(y_ev_q.sum()), "prevalence": float(y_ev_q.mean()),
+                    "model": mname, "n_seeds": 1 if mname == "persistence_7d" else len(seeds_5),
+                    "ap_ensemble": float(qm["ap"]), "roc_auc": float(qm["roc_auc"]),
+                    "p_at_10": float(qm["precision_at_10"]), "hits_at_10": int(qm["hits_at_10"]),
+                })
+            if max_u == 3 and int(y_ev_q.sum()) > 0:
+                df_qb = _bootstrap_8_contrasts(
+                    y_ev_q, d_ev, ens_preds, seed_preds, n_boot,
+                    {"tag": tag_q, "biome": rkey, "slug": slug},
+                )
+                qa_boot_dfs.append(df_qb)
+
+        # Full end-to-end QA train+eval harmonization for R2 and R4 (2018-2024 QA <=3d train -> 2025 QA <=3d eval)
+        if rkey in ("region2_corrientes", "region4_delta_parana"):
+            dates_1824 = pd.date_range(f"{reg['start_year']}-01-01", "2024-12-31", freq="D")
+            qa1824_cache = raw_dir / f"{slug}_qa_cache" / f"mcd64a1_qa_{slug}.npz"
+            b_1824, u_1824, q_1824, _ = fetch_mcd64a1_qa_uncertainty(dates_1824, reg, qa1824_cache)
+            y_1824_q3, _ = filter_mcd64a1_qa_uncertainty(b_1824, u_1824, q_1824, max_uncertainty_days=3)
+            y_2025_q3, _ = filter_mcd64a1_qa_uncertainty(burn25, unc25, qa25, max_uncertainty_days=3)
+            y_all_q3 = np.concatenate([y_1824_q3, y_2025_q3], axis=0)
+            all_dates_ext = pd.date_range(f"{reg['start_year']}-01-01", "2025-12-31", freq="D")
+            d_ext_map = {d: i for i, d in enumerate(all_dates_ext)}
+            t_pos = np.array([d_ext_map[pd.Timestamp(d).normalize()] for d in base.target_dates], dtype=np.int64)
+            base_q3 = _with_y(base, y_all_q3[t_pos])
+            y_ev_q3 = base_q3.y[ev_days]
+
+            p_per_q3 = predict_burn_persistence(base_q3.y, ev_days, window_days=7, decay=0.7)
+            qm_p = compute_fold_metrics(y_ev_q3, p_per_q3, d_ev, n_nodes=625, top_k=(10,))
+            qa_sum_rows.append({
+                "tag": "qa_train_and_eval_unc_le3d", "biome": rkey, "slug": slug, "n_days": len(y_ev_q3),
+                "positives": int(y_ev_q3.sum()), "prevalence": float(y_ev_q3.mean()),
+                "model": "persistence_7d", "n_seeds": 1,
+                "ap_ensemble": float(qm_p["ap"]), "roc_auc": float(qm_p["roc_auc"]),
+                "p_at_10": float(qm_p["precision_at_10"]), "hits_at_10": int(qm_p["hits_at_10"]),
+            })
+
+            c35_q = _prepare_fold_gpu_cache(X_35, base_q3, tr_days, va_days, ev_days, n_35, cfg, device)
+            c39_q = _prepare_fold_gpu_cache(X_39, base_q3, tr_days, va_days, ev_days, n_39, cfg, device)
+            q_ens_p: dict[str, np.ndarray] = {}
+            q_seed_p: dict[str, list[np.ndarray]] = {}
+            for mname, kind, nf in specs_8:
+                X_u = X_35 if nf == 35 else X_39
+                c_u = c35_q if nf == 35 else c39_q
+                sp_l = []
+                for s in seeds_5:
+                    if kind == "lgb":
+                        pr, _ = run_lightgbm_fold(X_u, base_q3.y, tr_days, va_days, ev_days, lgb_hp, seed=s)
+                    elif kind == "xgb":
+                        pr, _ = run_xgboost_fold(X_u, base_q3.y, tr_days, va_days, ev_days, xgb_hp, seed=s)
+                    elif kind == "cnn":
+                        pr, _ = _train_neural_from_cache("cnn_3x3", s, c_u, base_gnn_hp, cnn_hp, device, batch_size=bs_cuda)
+                    else:
+                        pr, _ = _train_neural_from_cache("gatv2_full", s, c_u, base_gnn_hp, gat_hp, device, batch_size=bs_cuda)
+                    sp_l.append(pr)
+                p_ens = np.mean(np.stack(sp_l, axis=0), axis=0).astype(np.float32)
+                q_ens_p[mname] = p_ens
+                q_seed_p[mname] = sp_l
+                qm = compute_fold_metrics(y_ev_q3, p_ens, d_ev, n_nodes=625, top_k=(10,))
+                print(f"  [B4 OOT-2025 QA-TrEv {slug}] {mname:16s} AP={qm['ap']:.4f} Hits@10={int(qm['hits_at_10'])}", flush=True)
+                qa_sum_rows.append({
+                    "tag": "qa_train_and_eval_unc_le3d", "biome": rkey, "slug": slug, "n_days": len(y_ev_q3),
+                    "positives": int(y_ev_q3.sum()), "prevalence": float(y_ev_q3.mean()),
+                    "model": mname, "n_seeds": len(seeds_5),
+                    "ap_ensemble": float(qm["ap"]), "roc_auc": float(qm["roc_auc"]),
+                    "p_at_10": float(qm["precision_at_10"]), "hits_at_10": int(qm["hits_at_10"]),
+                })
+            del c35_q, c39_q
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+            qa_boot_dfs.append(_bootstrap_8_contrasts(
+                y_ev_q3, d_ev, q_ens_p, q_seed_p, n_boot,
+                {"tag": "qa_train_and_eval_unc_le3d", "biome": rkey, "slug": slug},
+            ))
+
+        # Incremental checkpoints after each biome
         pd.DataFrame(sum_rows).to_csv(tables_dir / "bulletproof_b4_oot2025_summary.csv", index=False)
         pd.concat(boot_dfs, ignore_index=True).to_csv(tables_dir / "bulletproof_b4_oot2025_bootstrap.csv", index=False)
         if h30_rows:
             pd.DataFrame(h30_rows).to_csv(tables_dir / "bulletproof_b4_oot2025_high30.csv", index=False)
-    print("  [B4] Saved all OOT-2025 CSVs.", flush=True)
+        if h30_boot_dfs:
+            pd.concat(h30_boot_dfs, ignore_index=True).to_csv(tables_dir / "bulletproof_b4_oot2025_high30_bootstrap.csv", index=False)
+        pd.DataFrame(qa_audit_rows).to_csv(tables_dir / "bulletproof_b4_oot2025_qa_audit.csv", index=False)
+        pd.DataFrame(qa_sum_rows).to_csv(tables_dir / "bulletproof_b4_oot2025_qa_summary.csv", index=False)
+        if qa_boot_dfs:
+            pd.concat(qa_boot_dfs, ignore_index=True).to_csv(tables_dir / "bulletproof_b4_oot2025_qa_bootstrap.csv", index=False)
+
+    # Final pass: append global cross-biome m=32 Holm-Bonferroni corrections!
+    df_boot_all = _add_global_holm(pd.concat(boot_dfs, ignore_index=True))
+    df_boot_all.to_csv(tables_dir / "bulletproof_b4_oot2025_bootstrap.csv", index=False)
+    if h30_boot_dfs:
+        df_h30_all = _add_global_holm(pd.concat(h30_boot_dfs, ignore_index=True))
+        df_h30_all.to_csv(tables_dir / "bulletproof_b4_oot2025_high30_bootstrap.csv", index=False)
+    if qa_boot_dfs:
+        df_qa_all = _add_global_holm(pd.concat(qa_boot_dfs, ignore_index=True), group_cols=["tag"])
+        df_qa_all.to_csv(tables_dir / "bulletproof_b4_oot2025_qa_bootstrap.csv", index=False)
+
+    print("  [B4] Saved all OOT-2025 full-inference (m=8 & m=32 Holm), high_ge30 bootstrap, and QA-harmonized CSVs.", flush=True)
 
 
 def main() -> None:

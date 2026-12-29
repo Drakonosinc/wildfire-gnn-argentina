@@ -1,3 +1,3 @@
-biome,slug,total_burned_cell_days,qa_valid_burned,qa_invalid_burned,unc_le_1d,unc_le_3d,unc_le_5d,unc_gt_5d,filtered_positives
-region2_corrientes,corrientes,44942,44942,0,30881,41383,43967,975,41383
-region4_delta_parana,delta_parana,8367,8367,0,5084,7276,7944,423,7276
+biome,slug,total_burned_cell_days,qa_valid_burned,qa_invalid_burned,unc_le_1d,unc_le_2d,unc_le_3d,unc_le_5d,unc_gt_5d,filtered_positives,total_burned_pixels,qa_valid_pixels,qa_invalid_pixels,qa_bit2_shortened_period_pixels,qa_bit3_relabelled_pixels
+region2_corrientes,corrientes,44942,44942,0,30881,38066,41383,43967,975,41383,200182,200182,0,0,3685
+region4_delta_parana,delta_parana,8367,8367,0,5084,6538,7276,7944,423,7276,45087,45087,0,0,994

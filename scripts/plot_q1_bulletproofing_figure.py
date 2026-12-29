@@ -62,16 +62,21 @@ def main() -> None:
     def _get_fh(biome: str, model: str) -> float:
         return float(fh_g[(fh_g["biome"] == biome) & (fh_g["model"] == model)]["ap_ensemble"].iloc[0])
 
-    def _get_b1(df: pd.DataFrame, biome: str, model: str) -> float:
-        return float(df[(df["biome"] == biome) & (df["model"] == model)]["ap_ensemble"].iloc[0])
+    def _get_b1(df: pd.DataFrame, biome: str, model: str, tag: str | None = None) -> float:
+        sub = df[(df["biome"] == biome) & (df["model"] == model)]
+        if tag is not None:
+            sub = sub[sub["tag"] == tag]
+        return float(sub["ap_ensemble"].iloc[0])
 
     groups_a = [
-        ("R2\nMODIS+VIIRS", _get_fh("region2_corrientes", "lightgbm_tuned"), _get_fh("region2_corrientes", "lightgbm_full_35_hist"), _get_fh("region2_corrientes", "gatv2_full_tuned"), _get_fh("region2_corrientes", "gatv2_full_hist")),
-        ("R2\nVIIRS-Only", _get_b1(b1v, "region2_corrientes", "lightgbm_dayt"), _get_b1(b1v, "region2_corrientes", "lightgbm_hist"), _get_b1(b1v, "region2_corrientes", "gatv2_full_dayt"), _get_b1(b1v, "region2_corrientes", "gatv2_full_hist")),
-        ("R2\nQA+unc≤3d", _get_b1(b1q, "region2_corrientes", "lightgbm_dayt"), _get_b1(b1q, "region2_corrientes", "lightgbm_hist"), _get_b1(b1q, "region2_corrientes", "gatv2_full_dayt"), _get_b1(b1q, "region2_corrientes", "gatv2_full_hist")),
-        ("R4\nMODIS+VIIRS", _get_fh("region4_delta_parana", "lightgbm_tuned"), _get_fh("region4_delta_parana", "lightgbm_full_35_hist"), _get_fh("region4_delta_parana", "gatv2_full_tuned"), _get_fh("region4_delta_parana", "gatv2_full_hist")),
-        ("R4\nVIIRS-Only", _get_b1(b1v, "region4_delta_parana", "lightgbm_dayt"), _get_b1(b1v, "region4_delta_parana", "lightgbm_hist"), _get_b1(b1v, "region4_delta_parana", "gatv2_full_dayt"), _get_b1(b1v, "region4_delta_parana", "gatv2_full_hist")),
-        ("R4\nQA+unc≤3d", _get_b1(b1q, "region4_delta_parana", "lightgbm_dayt"), _get_b1(b1q, "region4_delta_parana", "lightgbm_hist"), _get_b1(b1q, "region4_delta_parana", "gatv2_full_dayt"), _get_b1(b1q, "region4_delta_parana", "gatv2_full_hist")),
+        ("R2\nMOD+V", _get_fh("region2_corrientes", "lightgbm_tuned"), _get_fh("region2_corrientes", "lightgbm_full_35_hist"), _get_fh("region2_corrientes", "gatv2_full_tuned"), _get_fh("region2_corrientes", "gatv2_full_hist")),
+        ("R2\nVIIRS", _get_b1(b1v, "region2_corrientes", "lightgbm_dayt"), _get_b1(b1v, "region2_corrientes", "lightgbm_hist"), _get_b1(b1v, "region2_corrientes", "gatv2_full_dayt"), _get_b1(b1v, "region2_corrientes", "gatv2_full_hist")),
+        ("R2\nQA≤1d", _get_b1(b1q, "region2_corrientes", "lightgbm_dayt", "qa_valid_unc_le1d"), _get_b1(b1q, "region2_corrientes", "lightgbm_hist", "qa_valid_unc_le1d"), _get_b1(b1q, "region2_corrientes", "gatv2_full_dayt", "qa_valid_unc_le1d"), _get_b1(b1q, "region2_corrientes", "gatv2_full_hist", "qa_valid_unc_le1d")),
+        ("R2\nQA≤3d", _get_b1(b1q, "region2_corrientes", "lightgbm_dayt", "qa_valid_unc_le3d"), _get_b1(b1q, "region2_corrientes", "lightgbm_hist", "qa_valid_unc_le3d"), _get_b1(b1q, "region2_corrientes", "gatv2_full_dayt", "qa_valid_unc_le3d"), _get_b1(b1q, "region2_corrientes", "gatv2_full_hist", "qa_valid_unc_le3d")),
+        ("R4\nMOD+V", _get_fh("region4_delta_parana", "lightgbm_tuned"), _get_fh("region4_delta_parana", "lightgbm_full_35_hist"), _get_fh("region4_delta_parana", "gatv2_full_tuned"), _get_fh("region4_delta_parana", "gatv2_full_hist")),
+        ("R4\nVIIRS", _get_b1(b1v, "region4_delta_parana", "lightgbm_dayt"), _get_b1(b1v, "region4_delta_parana", "lightgbm_hist"), _get_b1(b1v, "region4_delta_parana", "gatv2_full_dayt"), _get_b1(b1v, "region4_delta_parana", "gatv2_full_hist")),
+        ("R4\nQA≤1d", _get_b1(b1q, "region4_delta_parana", "lightgbm_dayt", "qa_valid_unc_le1d"), _get_b1(b1q, "region4_delta_parana", "lightgbm_hist", "qa_valid_unc_le1d"), _get_b1(b1q, "region4_delta_parana", "gatv2_full_dayt", "qa_valid_unc_le1d"), _get_b1(b1q, "region4_delta_parana", "gatv2_full_hist", "qa_valid_unc_le1d")),
+        ("R4\nQA≤3d", _get_b1(b1q, "region4_delta_parana", "lightgbm_dayt", "qa_valid_unc_le3d"), _get_b1(b1q, "region4_delta_parana", "lightgbm_hist", "qa_valid_unc_le3d"), _get_b1(b1q, "region4_delta_parana", "gatv2_full_dayt", "qa_valid_unc_le3d"), _get_b1(b1q, "region4_delta_parana", "gatv2_full_hist", "qa_valid_unc_le3d")),
     ]
     x_a = np.arange(len(groups_a))
     w_a = 0.19
@@ -79,7 +84,7 @@ def main() -> None:
     ax_a.bar(x_a - 0.5 * w_a, [g[2] for g in groups_a], w_a, color=COL_LGB, alpha=1.0, edgecolor="white", linewidth=0.4)
     ax_a.bar(x_a + 0.5 * w_a, [g[3] for g in groups_a], w_a, color=COL_GAT, alpha=0.52, edgecolor="white", linewidth=0.4)
     ax_a.bar(x_a + 1.5 * w_a, [g[4] for g in groups_a], w_a, color=COL_GAT, alpha=1.0, edgecolor="white", linewidth=0.4)
-    ax_a.axvline(2.5, color="#B0BEC5", linestyle=":", linewidth=1.0)
+    ax_a.axvline(3.5, color="#B0BEC5", linestyle=":", linewidth=1.0)
     ax_a.set_xticks(x_a)
     ax_a.set_xticklabels([g[0] for g in groups_a], fontsize=7.6)
     ax_a.set_ylabel("Ensemble Average Precision")
@@ -209,5 +214,107 @@ def main() -> None:
     print(f"Saved {OUT_DIR / 'fig7_bulletproofing_audits.pdf'} and .png")
 
 
+def plot_figS3_sentinel2() -> None:
+    """Arial TrueType vector figure (Fig. S3) summarizing Audit B5 Sentinel-2 L2A dNBR validation."""
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    agr = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_agreement.csv")
+    mod = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_refined_models.csv")
+
+    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(11.8, 4.75))
+
+    # Panel (a): MCD64A1 vs. Sentinel-2 dNBR_p95 burned vs. unburned medians + ROC-AUC annotations
+    ep_specs = [
+        ("corrientes", "2022-01", "R2\n2022-01"),
+        ("corrientes", "2022-02", "R2\n2022-02"),
+        ("corrientes", "2023-02", "R2\n2023-02"),
+        ("corrientes", "POOLED_3EP", "R2\nPooled"),
+        ("delta_parana", "2022-08", "R4\n2022-08"),
+        ("delta_parana", "2022-01", "R4\n2022-01*"),
+        ("delta_parana", "2022-09", "R4\n2022-09*"),
+    ]
+    med_b, med_u, aucs, lbls = [], [], [], []
+    for sl, ep, lb in ep_specs:
+        r = agr[(agr["slug"] == sl) & (agr["episode"] == ep)].iloc[0]
+        med_b.append(float(r["median_dnbr_p95_burned"]))
+        med_u.append(float(r["median_dnbr_p95_unburned"]))
+        aucs.append(float(r["roc_auc_dnbr_p95_vs_mcd"]))
+        lbls.append(lb)
+
+    x_a = np.arange(len(ep_specs))
+    w_a = 0.36
+    ax_a.bar(x_a - w_a / 2, med_b, w_a, color=COL_LGB, edgecolor="white", linewidth=0.45, label="MCD64A1 burned")
+    ax_a.bar(x_a + w_a / 2, med_u, w_a, color="#90A4AE", edgecolor="white", linewidth=0.45, label="MCD64A1 unburned")
+    ax_a.axvline(3.5, color="#B0BEC5", linestyle=":", linewidth=1.1)
+    for i, (mb, mu, au) in enumerate(zip(med_b, med_u, aucs)):
+        top = max(mb, mu) + 0.018
+        ax_a.text(i, top, f"AUC\n{au:.2f}", ha="center", va="bottom", fontsize=7.0, color="#263238", fontweight="bold" if au >= 0.70 else "normal")
+    ax_a.set_xticks(x_a)
+    ax_a.set_xticklabels(lbls, fontsize=7.6)
+    ax_a.set_ylabel("Cell Median dNBR (95th percentile)")
+    ax_a.set_ylim(0, 0.72)
+    ax_a.set_title("(a) MCD64A1 vs. Sentinel-2 L2A dNBR Separation")
+    ax_a.grid(axis="y", linestyle="--", alpha=0.3)
+    ax_a.legend(frameon=False, loc="upper right", fontsize=7.5)
+    ax_a.text(
+        0.98, 0.78, "*Seasonal crop/hydrology\n  shift (confounded dNBR)",
+        transform=ax_a.transAxes, ha="right", va="top", fontsize=7.0, color="#455A64",
+        bbox={"boxstyle": "round,pad=0.25", "facecolor": "#F4F6F7", "edgecolor": "#CFD8DC", "lw": 0.6},
+    )
+
+    # Panel (b): 100% MODIS-free VIIRS-only model AP against pure Sentinel-2 dNBR_p95 labels
+    sub_specs = [
+        ("corrientes", "POOLED_3EP", "ap_s2_p95_ge_035", "R2 Pooled\ndNBR ≥ 0.35"),
+        ("corrientes", "POOLED_3EP", "ap_s2_p95_ge_040", "R2 Pooled\ndNBR ≥ 0.40"),
+        ("delta_parana", "EP_2022_08", "ap_s2_p95_ge_040", "R4 2022-08\ndNBR ≥ 0.40"),
+    ]
+    m_pairs = [
+        ("lightgbm", COL_LGB, "LightGBM"),
+        ("xgboost", COL_XGB, "XGBoost"),
+        ("cnn_3x3", COL_CNN, "CNN 3x3"),
+        ("gatv2_full", COL_GAT, "GATv2 Full"),
+    ]
+    x_b = np.arange(len(sub_specs))
+    w_b = 0.095
+    for idx_m, (mp, col, _) in enumerate(m_pairs):
+        v_d = [float(mod[(mod["slug"] == sl) & (mod["subset"] == sb) & (mod["model"] == f"{mp}_dayt")][col_k].iloc[0]) for sl, sb, col_k, _ in sub_specs]
+        v_h = [float(mod[(mod["slug"] == sl) & (mod["subset"] == sb) & (mod["model"] == f"{mp}_hist")][col_k].iloc[0]) for sl, sb, col_k, _ in sub_specs]
+        off_d = (idx_m * 2 - 3.5) * w_b
+        off_h = (idx_m * 2 + 1 - 3.5) * w_b
+        ax_b.bar(x_b + off_d, v_d, w_b, color=col, alpha=0.45, edgecolor="white", linewidth=0.35)
+        ax_b.bar(x_b + off_h, v_h, w_b, color=col, alpha=1.0, edgecolor="white", linewidth=0.35)
+    # Annotate R2 CNN+hist > GAT+hist
+    ax_b.text(0.145, 0.766, "0.752*", ha="center", va="bottom", fontsize=6.9, color=COL_CNN, fontweight="bold")
+    ax_b.text(1.145, 0.713, "0.699*", ha="center", va="bottom", fontsize=6.9, color=COL_CNN, fontweight="bold")
+
+    ax_b.set_xticks(x_b)
+    ax_b.set_xticklabels([s[3] for s in sub_specs], fontsize=7.9)
+    ax_b.set_ylabel("Episode-Level AP (Pure Sentinel-2 Labels)")
+    ax_b.set_ylim(0, 0.90)
+    ax_b.set_title("(b) 100% MODIS-Free VIIRS-Only Eval vs. Sentinel-2")
+    ax_b.grid(axis="y", linestyle="--", alpha=0.3)
+    handles_b = [
+        Patch(facecolor=COL_LGB, label="LightGBM"),
+        Patch(facecolor=COL_XGB, label="XGBoost"),
+        Patch(facecolor=COL_CNN, label="CNN 3x3"),
+        Patch(facecolor=COL_GAT, label="GATv2 Full"),
+        Patch(facecolor="#7F8C8D", alpha=0.45, label="Light = day-t"),
+        Patch(facecolor="#7F8C8D", alpha=1.0, label="Solid = +Hist7d"),
+    ]
+    ax_b.legend(handles=handles_b, frameon=False, ncol=3, loc="upper right", fontsize=7.0)
+    ax_b.text(
+        0.02, 0.03, "*CNN+Hist7d > GATv2+Hist7d\n (p_Holm = 0.004 / 0.027)",
+        transform=ax_b.transAxes, ha="left", va="bottom", fontsize=6.9, color="#263238",
+        bbox={"boxstyle": "round,pad=0.24", "facecolor": "#F4F6F7", "edgecolor": "#CFD8DC", "lw": 0.6},
+    )
+
+    fig.tight_layout(pad=1.35)
+    fig.savefig(OUT_DIR / "figS3_sentinel2_dnbr_validation.pdf", bbox_inches="tight", pad_inches=0.06)
+    fig.savefig(OUT_DIR / "figS3_sentinel2_dnbr_validation.png", dpi=300, bbox_inches="tight", pad_inches=0.06)
+    plt.close(fig)
+    print(f"Saved {OUT_DIR / 'figS3_sentinel2_dnbr_validation.pdf'} and .png")
+
+
 if __name__ == "__main__":
     main()
+    if (TABLES / "bulletproof_b5_sentinel2_refined_models.csv").is_file():
+        plot_figS3_sentinel2()

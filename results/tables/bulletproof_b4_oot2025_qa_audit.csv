@@ -1,0 +1,5 @@
+biome,slug,year,total_burned_cell_days,qa_valid_burned,qa_invalid_burned,unc_le_1d,unc_le_2d,unc_le_3d,unc_le_5d,unc_gt_5d,filtered_positives,total_burned_pixels,qa_valid_pixels,qa_invalid_pixels,qa_bit2_shortened_period_pixels,qa_bit3_relabelled_pixels
+region2_corrientes,corrientes,2025,3834,3834,0,2768,3381,3642,3806,28,3642,16440,16440,0,0,384
+region3_chaco_seco,chaco_seco,2025,798,798,0,404,522,604,662,136,604,2789,2789,0,0,71
+region4_delta_parana,delta_parana,2025,160,160,0,109,121,134,149,11,134,387,387,0,0,23
+region5_chaco_oriental,chaco_oriental,2025,1560,1560,0,1049,1295,1422,1507,53,1422,5260,5260,0,0,137

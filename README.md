@@ -21,12 +21,13 @@ Regions 2–5 are ingested strictly from credential-free open endpoints (NASA FI
 - **Exploratory operational 7-day FIRMS history (`full_35_hist`, 39 features):** Adding four strictly causal exponentially decayed prior-7-day FIRMS channels ($\lambda = 0.7$, lags $t-7\dots t-1$, zero burned-area labels) lifted ensemble AP by **`+20.3%` to `+63.0%` across all 20/20 biome–family pairs** (per-biome $m=12$ Holm floor $p_{\text{Holm}} = 0.0012$; global $m=60$ $p_{\text{Holm}} \le 0.006$; $B = 10{,}000$). Operational `full_35_hist` **numerically exceeded** retrospective 7-day MCD64A1 burn persistence (`persistence_7d`) across all 4 ML families in **R1** (`LightGBM+hist`: `0.2448` vs. `0.1942`) and **R4** (`LightGBM+hist`: `0.3667` vs. `0.3402`; non-significant, $p_{\text{Holm}} = 0.21\text{–}1.00$), and closed `19.7%–46.8%` of the gap in R2, R3, and R5.
 - **10-seed edge ablations, 3-seed instability, and efficiency:** Over 10 shared seeds, edge attributes added no consistent gain over topology-only `GATv2`. Enumerating all $\binom{10}{3} = 120$ 3-seed triplets shows `22.5%` false lifts $\ge +0.005$ in R2 (true 10-seed diff `-0.0007`). The matched residual `CNN 3×3` ran **`12×–24×` faster** than `GATv2 Full` across all five biomes (R1 `14.1×`, R2 `24.3×`, R3 `22.1×`, R4 `15.1×`, R5 `12.1×`).
 - **Thinning controls & frozen 2025–2026 holdout (R1):** Under 5-draw thinning on R2 (`~1,460 → 306.3` days), `LightGBM` stayed stable (`0.1984 → 0.1869–0.1930`), `CNN 3×3` dropped moderately (`0.2308 → 0.1864–0.1926`), and `GATv2 Full` degraded sharply (`0.2360 → 0.1418–0.1751`). On R1's frozen holdout, GBDTs led Top-10 operational hits (`firms_511d`: `92` vs. `54`, $p_{\text{Holm}} = 0.019$; `full_540d`: `92` vs. `58`, $p_{\text{Holm}} = 0.161$), while AP differences were non-significant (`0.0669` vs. `0.0545`, $p_{\text{Holm}} = 1.0$).
-- **Q1 robustness audit suite (B1–B4; `scripts/run_q1_bulletproofing.py`):**
-  - **B1a — MCD64A1 `QA` & `Burn_Date_Uncertainty` (R2, R4):** `100.0%` of burned cell-days pass `(QA & 0x03) == 0x03` (`44,942/44,942` R2; `8,367/8,367` R4; `0` invalid); `92.1%`/`87.0%` have `unc <= 3d`. All `8/8` `+Hist7d` lifts hold ($p_{\text{Holm}} = 0.0008$).
+- **Q1 robustness audit suite (B1–B5; `scripts/run_q1_bulletproofing.py`, `scripts/run_b5_sentinel2_dnbr.py`, `scripts/run_b5_sentinel2_refined.py`):**
+  - **B1a — Joint pixel-level MCD64A1 `QA` bits 0–3 & multi-threshold uncertainty (R2, R4):** `100.0%` of burned 500 m pixels pass `(QA & 0x03) == 0x03` (`200,182/200,182` R2; `45,087/45,087` R4; `0` invalid; `0` bit-2 shortened period; bit-3 contextual relabelling: `1.84%` R2, `2.20%` R4). All **`24/24`** `+Hist7d` lifts hold across `unc <= 1d, 2d, 3d` ($p_{\text{Holm}} = 0.0008$, 7d & 14d blocks); at `unc <= 1d` in R4 all 4 ML families beat `persistence_7d` (`0.1413`).
   - **B1b — Strictly VIIRS-only (zero MODIS; R1, R2, R4):** Removing `100%` of MODIS active-fire inputs preserves all `12/12` `+Hist7d` lifts ($p_{\text{Holm}} = 0.0008$; `+17.6%` to `+53.1%` AP), and R4 `LightGBM+hist` (`0.3448`) still numerically exceeds retrospective `persistence_7d` (`0.3402`).
   - **B2 — NASA POWER `time-standard=UTC` & causal-met cutoffs:** Daily UTC vs. LST agrees at `r = 0.955–0.997` (`max |ΔAP| <= 0.0069`), and dropping day-$t$ `lag-0` weather across R1's `1200–2359 UTC` cutoffs shifts AP by at most `±0.0038`.
   - **B3 — 4-quadrant buffered spatial CV (R2–R5):** `day-t` ML falls below zero-ML `heuristic_firms` in 3/4 biomes, whereas `+Hist7d` lifts **all `16/16` pairs above the heuristic**.
-  - **B4 — Frozen 2025 OOT holdout (R2–R5, `912,500` new cell-days):** **`0/4` significant GATv2 wins** globally or on `high_ge30`; discovery biome R2 reverts to `LightGBM` (`day-t`: `0.1506` vs. `0.1447`; `+Hist7d`: `483` vs. `410` hits, $p = 0.0001$), and R5 `LightGBM+hist` (`0.0727`) beats `GATv2+hist` (`0.0532`, $p_{\text{Holm7d}} = 0.0284$).
+  - **B4 — Exploratory frozen 2025 OOT holdout (R2–R5, `912,500` new cell-days; `m=8` local & `m=32` global Holm):** **`0/4` significant GATv2 wins over LightGBM** globally or on `high_ge30`. In R5 `high_ge30`, `LightGBM+hist` (`0.1496`) beats `GATv2+hist` (`0.0845`) even under global `m=32` Holm ($p_{\text{Holm32}} = 0.0262/0.0033$; globally $p_{\text{Holm8}} = 0.0276$, $p_{\text{Holm32}} = 0.1380$). In discovery biome R2, GATv2 beat CNN `3×3` on `+Hist7d` globally ($p_{\text{Holm32}} = 0.0032$) and on `high_ge30` ($p_{\text{Holm32}} = 0.0210/0.0032$), while tying LightGBM AP (`0.1756`, $p_{\text{Holm32}} = 1.0$) with 72 fewer Top-10 hits (`411` vs. `483`, $p = 0.0001$). All `24,876` burned 2025 pixels across R2–R5 are `100.0%` QA-valid (`0` invalid, `0` bit-2; `2.3%–5.9%` bit-3), and `QA-TrEv` R2/R4 runs replicate every pattern.
+  - **B5 — Independent Sentinel-2 L2A `dNBR` optical validation (100% MODIS-free; R2, R4):** Across top-3 peak-burn months (2022–2024) in R2 (`1,190` valid cells), `dNBR_p95` strongly separates MCD64A1-burned from unburned cells (`0.507` vs. `0.243`, `AUC = 0.784`, $p = 1.61\times10^{-64}$; `F1 = 0.712` at `>=0.35`). Against pure Sentinel-2 `dNBR_p95 >= 0.35` (`>=0.40`), strictly VIIRS-only `+Hist7d` lifts LGB/XGB/CNN ($p_{\text{Holm}} = 0.0016$), and **`CNN 3×3 +Hist7d` (`0.7516`, `rho = 0.455`) beats `GATv2 +Hist7d` (`0.7267`, $p_{\text{Holm}} = 0.0042/0.0272$)**. In R4, winter marsh `2022-08` shows clean separation (`AUC = 0.749`, $p = 3.69\times10^{-9}$; VIIRS-only LGB `0.5220`, `ROC = 0.7821`), while `2022-01/09` document seasonal cropland/hydrology confounding (`AUC = 0.441/0.393`).
 
 ## Repository Layout
 ```text
@@ -59,25 +60,27 @@ paper_gnn/
 │   ├── baselines.py                         # Deterministic FIRMS heuristic, LogReg, LightGBM, XGBoost
 │   ├── models_gnn.py                        # WildfireMLP, WildfireCNN, WildfireGCN, WildfireGraphSAGE, WildfireGATv2
 │   └── region2_ingest.py                    # Credential-free ingestion for R2–R5 (FIRMS, STAC, NASA POWER)
-├── scripts/run_q1_bulletproofing.py         # Audits B1-B4 (QA, VIIRS-only, POWER UTC, spatial CV, OOT-2025)
-├── scripts/plot_q1_bulletproofing_figure.py # Arial TrueType Fig. 7 generator from bulletproof_*.csv
-├── tests/test_pipeline.py                   # Unit tests (10/10): splits, causality, FWI, QA mask, metrics & Holm
+├── scripts/run_q1_bulletproofing.py         # Audits B1-B4 (pixel-joint QA, VIIRS-only, UTC, spatial CV, OOT-2025)
+├── scripts/run_b5_sentinel2_dnbr.py         # Audit B5: Sentinel-2 L2A dNBR mosaics & agreement (R2, R4)
+├── scripts/run_b5_sentinel2_refined.py      # Audit B5: Refined dNBR>=0.35/0.40 VIIRS-only eval (cached S2)
+├── scripts/plot_q1_bulletproofing_figure.py # Arial TrueType Fig. 7 & Fig. S3 generator from bulletproof_*.csv
+├── tests/test_pipeline.py                   # Unit tests (11/11): splits, causality, FWI, joint QA, metrics & Holm
 └── pyproject.toml                           # Project dependencies and optional [gnn] / [ingest] extras
 └── LICENSE                                  # MIT License
 ```
 
 ## Reproducibility Scope
 - **Full 5-biome reproducibility (R1–R5):** Open-endpoint ingestion and 10-seed training for **R2–R5** (`src/wildfire_gnn/region2_ingest.py`, `scripts/run_biome_q1_suite.py`), operational 7-day FIRMS history across R1–R5 (`scripts/run_firms_hist_all_biomes.py`), cross-biome confirmatory/master/triplet/density audits (`scripts/compute_cross_biome_confirmatory.py`), all unit tests (`tests/test_pipeline.py`), vector figure generation from frozen CSVs (`scripts/plot_q1_four_biome_figures.py`), and all frozen CSV/JSON tables in `results/tables/` are included in this public MIT-licensed repository.
-- **Region 1 pre-aligned arrays (including the 2025–2026 frozen holdout):** `uv run python scripts/prepare_data.py` downloads and SHA-256-verifies `region1_data_bundle.zip` (`26.4 MiB`, built from public NASA FIRMS, MODIS MCD64A1, NASADEM, and NASA POWER datasets) directly from [GitHub Release `v1.1.0`](https://github.com/Drakonosinc/wildfire-gnn-argentina/releases/tag/v1.1.0), enabling full end-to-end reproduction of all five biomes without Google Drive credentials.
+- **Region 1 pre-aligned arrays (including the 2025–2026 frozen holdout):** `uv run python scripts/prepare_data.py` downloads and SHA-256-verifies `region1_data_bundle.zip` (`26.4 MiB`, built from public NASA FIRMS, MODIS MCD64A1, NASADEM, and NASA POWER datasets) directly from [GitHub Release `v1.2.0`](https://github.com/Drakonosinc/wildfire-gnn-argentina/releases/tag/v1.2.0), enabling full end-to-end reproduction of all five biomes without Google Drive credentials.
 
 ## Quick Start
 ```powershell
-# Core environment, unit tests (10 passed), and confirmatory/master table verification
+# Core environment, unit tests (11 passed), and confirmatory/master table verification
 uv sync
 uv run pytest -q
 uv run python scripts/compute_cross_biome_confirmatory.py
 
-# Download and SHA-256-verify Region 1 pre-aligned arrays (26.4 MiB) from Release v1.1.0
+# Download and SHA-256-verify Region 1 pre-aligned arrays (26.4 MiB) from Release v1.2.0
 uv run python scripts/prepare_data.py
 
 # Optional: install PyTorch & PyTorch Geometric for GPU neural training scripts

@@ -295,32 +295,34 @@ def build_esm1() -> None:
         r"\caption{Region~1 4-quadrant spatial block CV (a) and cross-biome zero-shot transfer from R1 C\'ordoba--San Luis to R2 Corrientes (b)}\end{figure}",
     ]
 
-    # Section S8 -> Tables S17..S22 (Option B Bulletproofing Audits B1-B4)
-    lines.append(r"\section*{Section S8: Data Quality, Sensor Independence, Temporal Alignment, Spatial CV, and Frozen 2025 OOT Audits (Tables S17--S22)}")
+    # Section S8 -> Tables S17..S25 + Fig. S3 (Bulletproofing Audits B1-B5)
+    lines.append(r"\section*{Section S8: Data Quality, Sensor Independence, Temporal Alignment, Spatial CV, Frozen 2025 OOT, and Sentinel-2 L2A dNBR Audits (Tables S17--S25, Fig.~S3)}")
 
-    # Table S17: B1a MCD64A1 QA/Uncertainty audit + bootstrap
+    # Table S17: B1a v2 pixel-joint MCD64A1 QA/Uncertainty (bits 0-3 + <=1d, <=2d, <=3d)
     qa_a = pd.read_csv(TABLES / "bulletproof_b1_mcd64a1_qa_audit.csv")
     qa_b = pd.read_csv(TABLES / "bulletproof_b1_qa_filtered_bootstrap.csv")
     lines += [
         r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
-        r"\begin{tabular}{@{}lccccccc@{}}\toprule",
-        r"Biome & Total Burned & QA-Valid & QA-Invalid & $\mathrm{Unc}\le 1\mathrm{d}$ & $\mathrm{Unc}\le 3\mathrm{d}$ & $\mathrm{Unc}\le 5\mathrm{d}$ & $\mathrm{Unc}>5\mathrm{d}$ \\ \midrule",
+        r"\begin{tabular}{@{}lccccccc|ccccc@{}}\toprule",
+        r"Biome & Burned CD & QA-Valid & Invalid & $\le 1\mathrm{d}$ & $\le 2\mathrm{d}$ & $\le 3\mathrm{d}$ & $>5\mathrm{d}$ & Px Total & Px Valid & Px Inv. & Bit-2 & Bit-3 \\ \midrule",
     ]
     for _, r in qa_a.iterrows():
         lines.append(
             f"{_esc(r['slug'])} & {int(r['total_burned_cell_days']):,} & {int(r['qa_valid_burned']):,} & {int(r['qa_invalid_burned'])} & "
-            f"{int(r['unc_le_1d']):,} & {int(r['unc_le_3d']):,} & {int(r['unc_le_5d']):,} & {int(r['unc_gt_5d']):,} \\\\"
+            f"{int(r['unc_le_1d']):,} & {int(r['unc_le_2d']):,} & {int(r['unc_le_3d']):,} & {int(r['unc_gt_5d']):,} & "
+            f"{int(r['total_burned_pixels']):,} & {int(r['qa_valid_pixels']):,} & {int(r['qa_invalid_pixels'])} & "
+            f"{int(r['qa_bit2_shortened_period_pixels'])} & {int(r['qa_bit3_relabelled_pixels']):,} \\\\"
         )
     lines += [r"\bottomrule\end{tabular}}\\[0.5em]\resizebox{\textwidth}{!}{%",
-              r"\begin{tabular}{@{}lllccccc@{}}\toprule",
-              r"Biome (QA+$\mathrm{unc}\le 3\mathrm{d}$) & Model A & Model B & $\Delta$AP & $p_{\mathrm{Holm,7d}}$ & $p_{\mathrm{Holm,14d}}$ & $p_t$ (5s) & \\ \midrule"]
+              r"\begin{tabular}{@{}llllcccc@{}}\toprule",
+              r"Threshold & Biome & Model A & Model B & $\Delta$AP & $p_{\mathrm{Holm,7d}}$ & $p_{\mathrm{Holm,14d}}$ & $p_t$ (5s) \\ \midrule"]
     for _, r in qa_b.iterrows():
         pt = f"{r['paired_t_p']:.4f}" if pd.notna(r["paired_t_p"]) else "---"
         lines.append(
-            f"{_esc(r['biome'])} & {_esc(r['model_a'])} & {_esc(r['model_b'])} & {r['delta_ap']:+.4f} & "
-            f"{r['p_holm_ap_7d']:.4f} & {r['p_holm_ap_14d']:.4f} & {pt} & \\\\"
+            f"{_esc(r['tag'].replace('qa_valid_',''))} & {_esc(r['biome'])} & {_esc(r['model_a'])} & {_esc(r['model_b'])} & {r['delta_ap']:+.4f} & "
+            f"{r['p_holm_ap_7d']:.4f} & {r['p_holm_ap_14d']:.4f} & {pt} \\\\"
         )
-    lines += [r"\bottomrule\end{tabular}}\caption{Audit B1a: MODIS MCD64A1 \texttt{QA} (\texttt{(QA \& 0x03)==0x03}) and \texttt{Burn\_Date\_Uncertainty} distribution (top) and paired $B=10{,}000$ bootstrap after filtering targets to high-certainty events ($\mathrm{unc}\le 3\mathrm{d}$, bottom; 5 shared seeds, WF 2022--2024).}\end{table}"]
+    lines += [r"\bottomrule\end{tabular}}\caption{Audit B1a (v2 joint pixel-level aggregation): MODIS MCD64A1 \texttt{QA} bits 0--3 and \texttt{Burn\_Date\_Uncertainty} counts (top: cell-days and 500\,m pixels; Bit-2 = shortened period, Bit-3 = contextual relabelling) and multi-threshold ($\le 1\mathrm{d}$, $\le 2\mathrm{d}$, $\le 3\mathrm{d}$) paired $B=10{,}000$ bootstrap (bottom; 5 shared seeds, WF 2022--2024).}\end{table}"]
 
     # Table S18: B1b VIIRS-Only (zero-MODIS)
     vo_s = pd.read_csv(TABLES / "bulletproof_b1_viirs_only_summary.csv")
@@ -397,29 +399,138 @@ def build_esm1() -> None:
         )
     lines += [r"\bottomrule\end{tabular}}\caption{Audit B3: 4-quadrant buffered spatial block CV (\texttt{POOLED\_4Q}, 576 unseen-quadrant cells $\times$ 1,096 days; 49-cell central buffer excluded; 3 shared seeds).}\end{table}"]
 
-    # Table S22: B4 Frozen 2025 OOT Holdout (R2-R5)
+    # Table S22: B4 Exploratory Frozen 2025 OOT Global (R2-R5, m=8 & m=32 Holm + 95% CIs)
     b4s = pd.read_csv(TABLES / "bulletproof_b4_oot2025_summary.csv")
     b4b = pd.read_csv(TABLES / "bulletproof_b4_oot2025_bootstrap.csv")
-    b4h = pd.read_csv(TABLES / "bulletproof_b4_oot2025_high30.csv")
+    slug_order = ["corrientes", "chaco_seco", "delta_parana", "chaco_oriental"]
+    pos_map = b4s.groupby("slug")["positives"].first().to_dict()
+    mod_order = ["fwi_raw", "heuristic_firms", "persistence_7d", "lightgbm_dayt", "lightgbm_hist",
+                 "xgboost_dayt", "xgboost_hist", "cnn_3x3_dayt", "cnn_3x3_hist", "gatv2_full_dayt", "gatv2_full_hist"]
+    b4_idx = b4s.set_index(["model", "slug"])
     lines += [
         r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
-        r"\begin{tabular}{@{}llccccc|lllccc@{}}\toprule",
-        r"Biome (Pos.) & Model & AP & ROC & Hits@10 & & Biome & Contrast & $\Delta$AP & $p_{\mathrm{Holm,7d}}$ & $p_{\mathrm{Holm,14d}}$ & $p_{\mathrm{P10,7d}}$ \\ \midrule",
+        r"\begin{tabular}{@{}l|ccc|ccc|ccc|ccc@{}}\toprule",
+        (
+            r"Model & "
+            + f"\\multicolumn{{3}}{{c|}}{{R2 Corrientes ({int(pos_map['corrientes']):,} pos.)}} & "
+            + f"\\multicolumn{{3}}{{c|}}{{R3 Chaco Seco ({int(pos_map['chaco_seco']):,} pos.)}} & "
+            + f"\\multicolumn{{3}}{{c|}}{{R4 Delta ({int(pos_map['delta_parana']):,} pos.)}} & "
+            + f"\\multicolumn{{3}}{{c}}{{R5 Chaco Or.\\ ({int(pos_map['chaco_oriental']):,} pos.)}} \\\\"
+        ),
+        r" & AP & ROC & Hits & AP & ROC & Hits & AP & ROC & Hits & AP & ROC & Hits \\ \midrule",
     ]
-    b4s_r = b4s.reset_index(drop=True)
-    b4b_r = b4b.reset_index(drop=True)
-    n_rows = max(len(b4s_r), len(b4b_r))
+    for m in mod_order:
+        cells = [_esc(m)]
+        for sl in slug_order:
+            r = b4_idx.loc[(m, sl)]
+            cells += [f"{r['ap_ensemble']:.4f}", f"{r['roc_auc']:.4f}", f"{int(r['hits_at_10'])}"]
+        lines.append(" & ".join(cells) + r" \\")
+    lines += [r"\bottomrule\end{tabular}}\\[0.5em]\resizebox{\textwidth}{!}{%",
+              r"\begin{tabular}{@{}llcccccc@{}}\toprule",
+              r"Biome & Contrast & $\Delta$AP & 95\% CI (7d) & $p_{\mathrm{Holm8}}$ (7d/14d) & $p_{\mathrm{Holm32}}$ (7d/14d) & $p_{\mathrm{P10,7d}}$ & $p_t$ \\ \midrule"]
+    for _, r in b4b.iterrows():
+        pt = f"{r['paired_t_p']:.4f}" if pd.notna(r["paired_t_p"]) else "---"
+        lines.append(
+            f"{_esc(r['slug'])} & {_esc(r['model_a'])} vs.\\ {_esc(r['model_b'])} & {r['delta_ap']:+.4f} & "
+            f"[{r['ci95_low_7d']:+.4f}, {r['ci95_high_7d']:+.4f}] & {r['p_holm_ap_7d']:.4f}/{r['p_holm_ap_14d']:.4f} & "
+            f"{r['p_holm_global32_ap_7d']:.4f}/{r['p_holm_global32_ap_14d']:.4f} & {r['p_p10_7d']:.4f} & {pt} \\\\"
+        )
+    lines += [r"\bottomrule\end{tabular}}\caption{Audit B4: Exploratory frozen 2025 out-of-time holdout across R2--R5 (365 days/biome; $912{,}500$ new cell-days; 5 shared seeds; $B=10{,}000$ whole-day circular block bootstrap), showing pivoted model metrics (top) and both per-biome ($m=8$) and global cross-biome ($m=32$) Holm--Bonferroni corrections (bottom).}\end{table}"]
+
+    # Table S23: B4 high_ge30 2025 Stratum + Full B=10,000 Bootstrap
+    b4h = pd.read_csv(TABLES / "bulletproof_b4_oot2025_high30.csv")
+    b4hb = pd.read_csv(TABLES / "bulletproof_b4_oot2025_high30_bootstrap.csv")
+    lines += [
+        r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
+        r"\begin{tabular}{@{}lclcc|llccccc@{}}\toprule",
+        r"Biome (d/pos) & Model & AP & Hits & & Biome & Contrast & $\Delta$AP & 95\% CI (7d) & $p_{\mathrm{Holm8}}$ & $p_{\mathrm{Holm32}}$ (7d/14d) & $p_{\mathrm{P10}}$ \\ \midrule",
+    ]
+    b4h_r = b4h.reset_index(drop=True)
+    b4hb_r = b4hb.reset_index(drop=True)
+    n_rows = max(len(b4h_r), len(b4hb_r))
     for i in range(n_rows):
-        left = " &  &  &  &  & "
-        right = " &  &  &  &  & "
-        if i < len(b4s_r):
-            r = b4s_r.iloc[i]
-            left = f"{_esc(r['slug'])} ({int(r['positives'])}) & {_esc(r['model'])} & {r['ap_ensemble']:.4f} & {r['roc_auc']:.4f} & {int(r['hits_at_10'])} & "
-        if i < len(b4b_r):
-            r = b4b_r.iloc[i]
-            right = f"{_esc(r['slug'])} & {_esc(r['model_a'])} vs.\\ {_esc(r['model_b'])} & {r['delta_ap']:+.4f} & {r['p_holm_ap_7d']:.4f} & {r['p_holm_ap_14d']:.4f} & {r['p_p10_7d']:.4f}"
+        left = " &  &  &  & "
+        right = " &  &  &  &  &  & "
+        if i < len(b4h_r):
+            r = b4h_r.iloc[i]
+            left = f"{_esc(r['slug'])} ({int(r['n_days'])}/{int(r['positives'])}) & {_esc(r['model'])} & {r['ap_ensemble']:.4f} & {int(r['hits_at_10'])} & "
+        if i < len(b4hb_r):
+            r = b4hb_r.iloc[i]
+            right = (
+                f"{_esc(r['slug'])} & {_esc(r['model_a'])} vs.\\ {_esc(r['model_b'])} & {r['delta_ap']:+.4f} & "
+                f"[{r['ci95_low_7d']:+.3f},{r['ci95_high_7d']:+.3f}] & {r['p_holm_ap_7d']:.4f} & "
+                f"{r['p_holm_global32_ap_7d']:.4f}/{r['p_holm_global32_ap_14d']:.4f} & {r['p_p10_7d']:.4f}"
+            )
         lines.append(f"{left} & {right} \\\\")
-    lines += [r"\bottomrule\end{tabular}}\caption{Audit B4: Independent frozen 2025 out-of-time holdout across R2--R5 (365 days/biome; $912{,}500$ new cell-days; 5 shared seeds; $B=10{,}000$ whole-day circular block bootstrap). Models trained strictly on 2018--2024 LST meteorology using fold-2024 causally tuned hyperparameters (zero 2025 leakage).}\end{table}"]
+    lines += [r"\bottomrule\end{tabular}}\caption{Audit B4 \texttt{high\_ge30} stratum ($\ge 30$ active FIRMS cells on day $t$) in the frozen 2025 holdout across R2--R5 with full $B=10{,}000$ paired bootstrap, 95\% CIs, local ($m=8$), and global ($m=32$) Holm--Bonferroni corrections.}\end{table}"]
+
+    # Table S24: B4 2025 QA v2 Pixel Audit & QA-Harmonized Evaluation (R2-R5 + R2/R4 QA-TrEv)
+    qa25_a = pd.read_csv(TABLES / "bulletproof_b4_oot2025_qa_audit.csv")
+    qa25_b = pd.read_csv(TABLES / "bulletproof_b4_oot2025_qa_bootstrap.csv")
+    lines += [
+        r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
+        r"\begin{tabular}{@{}lccccccc|ccccc@{}}\toprule",
+        r"Biome (2025) & Burned CD & QA-Valid & Invalid & $\le 1\mathrm{d}$ & $\le 2\mathrm{d}$ & $\le 3\mathrm{d}$ & $>5\mathrm{d}$ & Px Total & Px Valid & Px Inv. & Bit-2 & Bit-3 \\ \midrule",
+    ]
+    for _, r in qa25_a.iterrows():
+        lines.append(
+            f"{_esc(r['slug'])} & {int(r['total_burned_cell_days']):,} & {int(r['qa_valid_burned']):,} & {int(r['qa_invalid_burned'])} & "
+            f"{int(r['unc_le_1d']):,} & {int(r['unc_le_2d']):,} & {int(r['unc_le_3d']):,} & {int(r['unc_gt_5d']):,} & "
+            f"{int(r['total_burned_pixels']):,} & {int(r['qa_valid_pixels']):,} & {int(r['qa_invalid_pixels'])} & "
+            f"{int(r['qa_bit2_shortened_period_pixels'])} & {int(r['qa_bit3_relabelled_pixels']):,} \\\\"
+        )
+    lines += [r"\bottomrule\end{tabular}}\\[0.5em]\resizebox{\textwidth}{!}{%",
+              r"\begin{tabular}{@{}lllcccc@{}}\toprule",
+              r"Protocol & Biome & Contrast & $\Delta$AP & 95\% CI (7d) & $p_{\mathrm{Holm,loc}}$ (7d/14d) & $p_{\mathrm{Holm,glob}}$ (7d/14d) \\ \midrule"]
+    for _, r in qa25_b.iterrows():
+        lines.append(
+            f"{_esc(r['tag'].replace('_unc_le3d',''))} & {_esc(r['slug'])} & {_esc(r['model_a'])} vs.\\ {_esc(r['model_b'])} & "
+            f"{r['delta_ap']:+.4f} & [{r['ci95_low_7d']:+.4f},{r['ci95_high_7d']:+.4f}] & "
+            f"{r['p_holm_ap_7d']:.4f}/{r['p_holm_ap_14d']:.4f} & {r['p_holm_global32_ap_7d']:.4f}/{r['p_holm_global32_ap_14d']:.4f} \\\\"
+        )
+    lines += [r"\bottomrule\end{tabular}}\caption{Audit B4 QA harmonization: 2025 pixel-level joint MCD64A1 \texttt{QA} bits 0--3 and uncertainty audit across R2--R5 (top) and paired $B=10{,}000$ bootstrap for QA-evaluated 2025 targets (\texttt{qa\_eval\_only}, $m_{\mathrm{glob}}=32$) and end-to-end QA-retrained R2/R4 pipelines (\texttt{qa\_train\_and\_eval}, $m_{\mathrm{glob}}=16$; bottom).}\end{table}"]
+
+    # Table S25 + Fig. S3: B5 Independent Sentinel-2 L2A dNBR Optical Validation
+    b5_a = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_agreement.csv")
+    b5_m = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_refined_models.csv")
+    b5_b = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_refined_bootstrap.csv")
+    lines += [
+        r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
+        r"\begin{tabular}{@{}llcccccccc@{}}\toprule",
+        r"Biome & Episode & Valid & MCD & $\mathrm{S2}_{0.15}$ & $\mathrm{F1}_{0.15}$ & AUC($\mathrm{p95}$) & Med.\ Burned & Med.\ Unburned & MW $p$ \\ \midrule",
+    ]
+    for _, r in b5_a.iterrows():
+        lines.append(
+            f"{_esc(r['slug'])} & {_esc(r['episode'])} & {int(r['n_valid_cells'])} & {int(r['mcd_burned_cells'])} & "
+            f"{int(r['s2_burned_015'])} & {r['f1_015']:.3f} & {r['roc_auc_dnbr_p95_vs_mcd']:.3f} & "
+            f"{r['median_dnbr_p95_burned']:.3f} & {r['median_dnbr_p95_unburned']:.3f} & {r['mannwhitney_p']:.2e} \\\\"
+        )
+    lines += [r"\bottomrule\end{tabular}}\\[0.5em]\resizebox{\textwidth}{!}{%",
+              r"\begin{tabular}{@{}lllccccc|llc@{}}\toprule",
+              r"Biome & Subset & Model & $\rho$ & $\mathrm{AP}_{0.35}$ & $\mathrm{ROC}_{0.35}$ & $\mathrm{AP}_{0.40}$ & $\mathrm{AP}_{\mathrm{MCD}}$ & Target & Contrast & $\Delta$AP ($p_{\mathrm{Holm}}$) \\ \midrule"]
+    b5_b_sub = b5_b[(b5_b["slug"] == "corrientes") & (b5_b["target"] == "s2_p95_ge_035")].reset_index(drop=True)
+    b5_b_r4 = b5_b[(b5_b["slug"] == "delta_parana") & (b5_b["subset"] == "EP_2022_08") & (b5_b["target"] == "s2_p95_ge_040")].reset_index(drop=True)
+    b5_b_show = pd.concat([b5_b_sub, b5_b_r4], ignore_index=True)
+    n_rows = max(len(b5_m), len(b5_b_show))
+    for i in range(n_rows):
+        left = " &  &  &  &  &  &  & "
+        right = " &  & "
+        if i < len(b5_m):
+            r = b5_m.iloc[i]
+            left = (
+                f"{_esc(r['slug'])} & {_esc(r['subset'])} & {_esc(r['model'])} & {r['spearman_dnbr_p95']:.3f} & "
+                f"{r['ap_s2_p95_ge_035']:.4f} & {r['roc_s2_p95_ge_035']:.4f} & {r['ap_s2_p95_ge_040']:.4f} & {r['ap_mcd_ep']:.4f}"
+            )
+        if i < len(b5_b_show):
+            r = b5_b_show.iloc[i]
+            right = f"{_esc(r['slug'])}:{_esc(r['target'].replace('s2_p95_ge_',''))} & {_esc(r['model_a'])} vs.\\ {_esc(r['model_b'])} & {r['delta_ap']:+.4f} ({r['p_holm_ap']:.4f})"
+        lines.append(f"{left} & {right} \\\\")
+    lines += [
+        r"\bottomrule\end{tabular}}\caption{Audit B5: Independent optical validation using Sentinel-2 L2A $\mathrm{dNBR}$ (100\% MODIS-free in both inputs and targets). Top: MCD64A1 vs.\ Sentinel-2 $\mathrm{dNBR}_{\mathrm{p95}}$ separation across top-3 peak-burn months (2022--2024; R4 \texttt{2022-01}/\texttt{2022-09} show seasonal crop/hydrology confounding). Bottom: 5-seed VIIRS-only cumulative episode predictions evaluated against pure Sentinel-2 $\mathrm{dNBR}_{\mathrm{p95}}\ge 0.35/0.40$ labels (paired $B=10{,}000$ cell bootstrap, $m=8$ Holm).}\end{table}",
+        r"\begin{figure}[H]\centering",
+        r"\includegraphics[width=\textwidth]{../results/figures/q1/figS3_sentinel2_dnbr_validation.pdf}",
+        r"\caption{Audit B5: Independent Sentinel-2 L2A $\mathrm{dNBR}$ optical validation across R2 Corrientes and R4 Delta del Paran\'a. (a) Cell median $\mathrm{dNBR}_{\mathrm{p95}}$ burned vs.\ unburned separation and ROC-AUC against MCD64A1. (b) Episode-level AP of strictly VIIRS-only (zero-MODIS) models evaluated directly against pure Sentinel-2 labels ($\mathrm{dNBR}_{\mathrm{p95}}\ge 0.35$ and $\ge 0.40$)}\end{figure}",
+    ]
 
     lines.append(r"\end{document}")
 
