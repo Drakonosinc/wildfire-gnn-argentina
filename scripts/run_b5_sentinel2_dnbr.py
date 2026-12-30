@@ -196,21 +196,30 @@ def _read_single_scene_nbr_dual(
     return it.id, (r0, c0, r0 + wh, c0 + ww), nbr_45, nbr_457
 
 
+def sort_sentinel2_items_deterministically(items: list[Any]) -> list[Any]:
+    """Sort Sentinel-2 STAC items deterministically by (cloud cover, item ID)."""
+    return sorted(
+        items,
+        key=lambda it: (float(it.properties.get("eo:cloud_cover", 100.0)), str(it.id)),
+    )
+
+
 def _build_nbr_median_mosaic_dual(
     items: list[Any],
     dst_transform: Any,
     dst_shape: tuple[int, int],
     label: str = "",
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Build cloud-masked median NBR mosaics for SCL {4,5} and SCL {4,5,7} in one STAC pass."""
+    """Build cloud-masked median NBR mosaics for SCL {4,5} and SCL {4,5,7} in one deterministic pass."""
     import warnings
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from concurrent.futures import ThreadPoolExecutor
 
     h, w = dst_shape
     if not items:
         empty = np.full((h, w), np.nan, dtype=np.float32)
         return empty, empty.copy()
 
+    sorted_items = sort_sentinel2_items_deterministically(items)
     max_layers = 10
     stack_45 = np.full((max_layers, h, w), np.nan, dtype=np.float32)
     counts_45 = np.zeros((h, w), dtype=np.int16)
@@ -218,10 +227,11 @@ def _build_nbr_median_mosaic_dual(
     counts_457 = np.zeros((h, w), dtype=np.int16)
 
     done = 0
-    total = len(items)
+    total = len(sorted_items)
     with ThreadPoolExecutor(max_workers=8) as ex:
-        futs = [ex.submit(_read_single_scene_nbr_dual, it, dst_transform, h, w) for it in items]
-        for fut in as_completed(futs):
+        futs = [ex.submit(_read_single_scene_nbr_dual, it, dst_transform, h, w) for it in sorted_items]
+        # Consume futures strictly in sorted_items order so layer stacking never depends on thread timing.
+        for fut in futs:
             done += 1
             _, box, nbr_45, nbr_457 = fut.result()
             if box is not None:

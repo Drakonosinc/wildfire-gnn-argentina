@@ -1,4 +1,4 @@
-"""Download and verify the Region 1 pre-aligned data bundle from GitHub Release v1.0.0."""
+"""Download and verify the Region 1 pre-aligned data bundle from the GitHub Release configured in configs/experiment.yaml (v1.3.1)."""
 
 from __future__ import annotations
 

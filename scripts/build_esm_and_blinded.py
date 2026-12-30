@@ -35,7 +35,7 @@ def build_main_blinded() -> None:
             r"\textbf{Developer and contact:} Anonymous Author(s) (redacted for double-anonymous review). "
             r"\textbf{Year first available:} 2026. "
             r"\textbf{Availability and license:} MIT License (free and open source). "
-            r"\textbf{Repository:} anonymized archive redacted during double-anonymous review; public repository and Release \texttt{v1.0.0} released upon acceptance."
+            r"\textbf{Repository:} anonymized archive redacted during double-anonymous review; public repository and Release \texttt{v1.3.1} released upon acceptance."
             "\n\n"
         ),
         text,
@@ -49,9 +49,10 @@ def build_main_blinded() -> None:
     )
     text = text.replace(r"(\texttt{commit 25d233c})", r"(version-controlled lockfile)")
     text = text.replace(r"\texttt{preregistration\_r3\_r4.yaml} (commit \texttt{25d233c})", r"\texttt{preregistration\_r3\_r4.yaml} (version-controlled)")
-    text = text.replace(
-        r"\texttt{region1\_data\_bundle.zip} from GitHub Release \texttt{v1.0.0} (\texttt{prepare\_data.py})",
-        r"\texttt{region1\_\allowbreak data\_\allowbreak bundle.zip} via \texttt{prepare\_\allowbreak data.py}",
+    text = re.sub(
+        r"\\texttt\{region1\\_data\\_bundle\.zip\} from GitHub Release \\texttt\{v[0-9.]+\} \(\\texttt\{prepare\\_data\.py\}\)",
+        lambda _: r"\texttt{region1\_\allowbreak data\_\allowbreak bundle.zip} via \texttt{prepare\_\allowbreak data.py}",
+        text,
     )
     (MS / "main_blinded.tex").write_text(text, encoding="utf-8")
     print("Wrote manuscript/main_blinded.tex")
@@ -491,7 +492,7 @@ def build_esm1() -> None:
         )
     lines += [r"\bottomrule\end{tabular}}\caption{Audit B4 QA harmonization: 2025 pixel-level joint MCD64A1 \texttt{QA} bits 0--3 and uncertainty audit across R2--R5 (top) and paired $B=10{,}000$ bootstrap for QA-evaluated 2025 targets (\texttt{qa\_eval\_only}, $m_{\mathrm{glob}}=32$) and end-to-end QA-retrained R2/R4 pipelines (\texttt{qa\_train\_and\_eval}, $m_{\mathrm{glob}}=16$; bottom).}\end{table}"]
 
-    # Table S25 + Fig. S3: B5 v1.3.0 External Optical Evaluation (Ex-Ante VIIRS + Dual SCL + 5x5 Spatial Blocks)
+    # Table S25 + Fig. S3: B5 v1.3.1 External Optical Evaluation (Ex-Ante VIIRS + Dual SCL + 5x5 Spatial Blocks)
     b5_a = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_agreement.csv")
     b5_m = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_refined_models.csv")
     b5_b = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_refined_bootstrap.csv")
@@ -534,9 +535,9 @@ def build_esm1() -> None:
             )
         lines.append(f"{left} & {right} \\\\")
     lines += [
-        r"\bottomrule\end{tabular}}\caption{Audit B5 (v1.3.0): External optical evaluation using Sentinel-2 L2A $\mathrm{dNBR}_{\mathrm{p95}}$ across \textbf{ex-ante VIIRS-selected} top-3 months (2022--2024; zero MCD64A1 selection bias). Top: Dual Scene Classification Layer comparison (\texttt{SCL}~$\{4,5\}$ strict vs.\ $\{4,5,7\}$ including unclassified/low-probability cloud) against MCD64A1. Bottom: 5-seed VIIRS-only models (trained on MCD64A1) evaluated externally against uncalibrated Sentinel-2 $\mathrm{dNBR}_{\mathrm{p95}}\ge 0.35/0.40$ under strict \texttt{SCL}~$\{4,5\}$, using \textbf{$5\times 5$ spatial macro-block cluster bootstrap} ($25$ blocks shared across pooled episodes; $B=10{,}000$; $m=8$ Holm). Sensitivity check: \texttt{SCL}~$\{4,5,7\}$ matches within $|\Delta\mathrm{AP}|\le 0.0026$ (R2) and $\le 0.0075$ (R4).}\end{table}",
+        r"\bottomrule\end{tabular}}\caption{Audit B5 (v1.3.1): Exploratory external optical evaluation using uncalibrated Sentinel-2 L2A $\mathrm{dNBR}_{\mathrm{p95}}$ spectral-change targets across \textbf{ex-ante VIIRS-selected} top-3 months (2022--2024; zero MCD64A1 selection bias; deterministic cloud-cover/ID scene ordering). Top: Dual Scene Classification Layer comparison (\texttt{SCL}~$\{4,5\}$ strict vs.\ $\{4,5,7\}$ including unclassified/low-probability cloud) against MCD64A1. Bottom: 5-seed VIIRS-only models (trained on MCD64A1) evaluated externally under strict \texttt{SCL}~$\{4,5\}$ using \textbf{$5\times 5$ spatial macro-block cluster bootstrap} ($25$ blocks shared across pooled episodes; $B=10{,}000$; $m=8$ Holm; handles spatial/repeated-location correlation but cannot separately estimate region-wide monthly shocks from 3 episodes). Sensitivity checks: \texttt{SCL}~$\{4,5,7\}$ matches within $|\Delta\mathrm{AP}|\le 0.0026$ (R2) and $\le 0.0075$ (R4); replacing $1-\prod_t(1-p_t)$ with $\max_t p_t$ (\texttt{bulletproof\_b5\_sentinel2\_agg\_sensitivity\_*.csv}) preserves R2 \texttt{+Hist7d} lifts for LGB/XGB/CNN ($p_{\mathrm{Holm}}=0.0008$), renders GATv2+\texttt{hist} vs.\ LGB+\texttt{hist} non-significant ($p_{\mathrm{Holm}}=0.134$), and keeps CNN+\texttt{hist} $\approx$ GATv2+\texttt{hist} ($p_{\mathrm{Holm}}=0.691$).}\end{table}",
         r"\begin{figure}[H]\centering",
-        r"\includegraphics[width=\textwidth]{../results/figures/q1/figS3_sentinel2_dnbr_validation.pdf}",
+        r"\includegraphics[width=0.80\textwidth]{../results/figures/q1/figS3_sentinel2_dnbr_validation.pdf}",
         r"\caption{Audit B5: External Sentinel-2 L2A $\mathrm{dNBR}_{\mathrm{p95}}$ evaluation across ex-ante VIIRS-selected episodes in R2 Corrientes and R4 Delta del Paran\'a. (a) Cell median $\mathrm{dNBR}_{\mathrm{p95}}$ burned vs.\ unburned separation (\texttt{SCL}~$\{4,5\}$) with ROC-AUC shown for both \texttt{SCL}~$\{4,5\}/\{4,5,7\}$. (b) Episode-level AP of VIIRS-only models (trained on MCD64A1) evaluated externally against Sentinel-2 $\mathrm{dNBR}_{\mathrm{p95}}$ targets ($\ge 0.35$ and $\ge 0.40$) under strict \texttt{SCL}~$\{4,5\}$ with $5\times 5$ spatial-block cluster bootstrap annotations}\end{figure}",
     ]
 

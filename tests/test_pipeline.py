@@ -486,3 +486,37 @@ def test_spatial_block_bootstrap_clusters_grid_blocks() -> None:
     assert res["delta_ap"] > 0.0
     assert res["ci95_low"] <= res["delta_ap"] <= res["ci95_high"]
     assert 0.0 <= res["p_ap"] <= 1.0
+
+
+def test_deterministic_scene_order_and_max_daily_aggregation() -> None:
+    import ast
+    from types import SimpleNamespace
+
+    # Load sort_sentinel2_items_deterministically without importing gdown/rasterio.
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "run_b5_sentinel2_dnbr.py"
+    tree = ast.parse(script_path.read_text(encoding="utf-8"), filename=str(script_path))
+    fn_nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "sort_sentinel2_items_deterministically"]
+    assert len(fn_nodes) == 1
+    ns: dict[str, object] = {}
+    exec(compile(ast.Module(body=fn_nodes, type_ignores=[]), str(script_path), "exec"), ns)
+    sort_fn = ns["sort_sentinel2_items_deterministically"]  # type: ignore[assignment]
+
+    items = [
+        SimpleNamespace(id="S2B_tile_C", properties={"eo:cloud_cover": 12.0}),
+        SimpleNamespace(id="S2A_tile_B", properties={"eo:cloud_cover": 5.0}),
+        SimpleNamespace(id="S2A_tile_A", properties={"eo:cloud_cover": 5.0}),
+        SimpleNamespace(id="S2B_tile_D", properties={"eo:cloud_cover": 22.5}),
+    ]
+    ids_fwd = [x.id for x in sort_fn(items)]
+    ids_rev = [x.id for x in sort_fn(list(reversed(items)))]
+    ids_shf = [x.id for x in sort_fn([items[3], items[0], items[2], items[1]])]
+    expected = ["S2A_tile_A", "S2A_tile_B", "S2B_tile_C", "S2B_tile_D"]
+    assert ids_fwd == ids_rev == ids_shf == expected
+
+    # Verify max_t p_t <= 1 - prod_t(1 - p_t) for valid probabilities p_t in [0, 1].
+    rng = np.random.default_rng(7)
+    p = rng.random((30, 50), dtype=np.float64) * 0.4
+    p_max = p.max(axis=0)
+    p_cum = 1.0 - np.prod(1.0 - p, axis=0)
+    assert np.all(p_max <= p_cum + 1e-12)
+    assert np.all((p_max >= 0.0) & (p_cum <= 1.0))

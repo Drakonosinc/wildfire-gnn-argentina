@@ -27,7 +27,7 @@ Regions 2–5 are ingested strictly from credential-free open endpoints (NASA FI
   - **B2 — NASA POWER `time-standard=UTC` & causal-met cutoffs:** Daily UTC vs. LST agrees at `r = 0.955–0.997` (`max |ΔAP| <= 0.0069`), and dropping day-$t$ `lag-0` weather across R1's `1200–2359 UTC` cutoffs shifts AP by at most `±0.0038`.
   - **B3 — 4-quadrant buffered spatial CV (R2–R5):** `day-t` ML falls below zero-ML `heuristic_firms` in 3/4 biomes, whereas `+Hist7d` lifts **all `16/16` pairs above the heuristic**.
   - **B4 — Exploratory frozen 2025 OOT holdout (R2–R5, `912,500` new cell-days; full-calendar block bootstrap, `m=8` local & `m=32` global Holm):** **`0/4` significant GATv2 wins over LightGBM** globally or on `high_ge30`. For `high_ge30`, 7d/14d circular blocks are drawn from the full 365-day calendar with stratum masking applied inside each block (`92.9%–100%` valid replicates). In R5 `high_ge30` (`50d/244 pos`), `LightGBM+hist` (`0.1496`) beats `GATv2+hist` (`0.0845`) at $p_{\text{Holm8}} = 0.0072/0.0152$ and $p_{\text{Holm32}} = 0.0270$ (7d) / `0.0570` (14d). Note small `high_ge30` sample sizes in R3 (`41d/56 pos`) and R4 (`50d/14 pos`). In discovery biome R2, GATv2 beat CNN `3×3` on `+Hist7d` globally ($p_{\text{Holm32}} = 0.0032$) and on `high_ge30` ($p_{\text{Holm32}} = 0.0155/0.0032$), while tying LightGBM AP (`0.1756`, $p_{\text{Holm32}} = 1.0$) with 72 fewer Top-10 hits (`411` vs. `483`, $p = 0.0001$). All `24,876` burned 2025 pixels across R2–R5 are `100.0%` QA-valid (`0` invalid, `0` bit-2; `2.3%–5.9%` bit-3), and `QA-TrEv` R2/R4 runs replicate every pattern.
-  - **B5 — External Sentinel-2 L2A `dNBR_p95` evaluation (ex-ante VIIRS, dual SCL, `5×5` spatial blocks; R2, R4):** Episodes are selected *ex-ante* by top-3 monthly VIIRS counts (`2022–2024`) with `>=50%` strict `SCL {4,5}` coverage (`R2: 2022-02, 2022-01, 2023-02`; `R4: 2022-08, 2022-09, 2023-01`), comparing strict `SCL {4,5}` vs. `SCL {4,5,7}` in one STAC pass ($|\Delta\text{AP}| \le 0.0026$ R2, $\le 0.0075$ R4). Under strict `SCL {4,5}`, `dNBR_p95` separates MCD64A1 in R2 (`1,184` cells, `AUC = 0.784`, $p = 5.15\times10^{-64}$) and R4 (`1,502` cells, pooled `AUC = 0.588`, $p = 3.86\times10^{-4}$; winter `2022-08`: `0.745`, summer `2023-01`: `0.635`, spring `2022-09`: `0.405`). VIIRS-only models (trained on MCD64A1) evaluated externally against uncalibrated `dNBR_p95 >= 0.35/0.40` with `5×5` spatial macro-block clustering (`25` blocks) retain all R2 `+Hist7d` lifts for LGB/XGB/CNN ($p_{\text{Holm}} = 0.0008$), while `CNN+hist` vs. `GATv2+hist` is non-significant (`p_Holm = 0.531/0.569`) and GATv2 beats LightGBM in R2 (`+0.0772`, $p_{\text{Holm}} = 0.0044$).
+  - **B5 — Exploratory external Sentinel-2 L2A `dNBR_p95` evaluation (ex-ante VIIRS, dual SCL, `5×5` spatial blocks, `max_t p_t` sensitivity; R2, R4):** Conditional on the top-3 monthly VIIRS peak months (`2022–2024`) with `>=50%` strict `SCL {4,5}` coverage (`R2: 2022-02, 2022-01, 2023-02`; `R4: 2022-08, 2022-09, 2023-01`; deterministic `(cloud_cover, item.id)` scene stacking). Strict `SCL {4,5}` vs. `SCL {4,5,7}` agree within $|\Delta\text{AP}| \le 0.0026$ (R2) and $\le 0.0075$ (R4). Under strict `SCL {4,5}`, uncalibrated `dNBR_p95` separates MCD64A1 in R2 (`1,184` cells, `AUC = 0.784`, $p = 5.15\times10^{-64}$) and R4 (`1,502` cells, pooled `AUC = 0.588`, $p = 3.86\times10^{-4}$; winter `2022-08`: `0.745`, summer `2023-01`: `0.635`, spring `2022-09`: `0.405`). VIIRS-only models (trained on MCD64A1) evaluated externally with `5×5` spatial macro-block clustering (`25` blocks; handles spatial/repeated-location correlation, not region-wide monthly shocks from 3 episodes) retain all R2 `+Hist7d` lifts for LGB/XGB/CNN ($p_{\text{Holm}} = 0.0008$), while `CNN+hist` vs. `GATv2+hist` is non-significant (`p_Holm = 0.531/0.569`). Under an alternative `max_t p_t` rule (avoiding the daily independence assumption of `1 - prod(1 - p_t)`), all three R2 `+Hist7d` lifts remain $p_{\text{Holm}} = 0.0008$, `CNN+hist ≈ GATv2+hist` (`p_Holm = 0.691`), and `GATv2+hist` vs. `LightGBM+hist` becomes non-significant (`p_Holm = 0.134`).
 
 ## Repository Layout
 ```text
@@ -64,23 +64,23 @@ paper_gnn/
 ├── scripts/run_b5_sentinel2_dnbr.py         # Audit B5: Sentinel-2 L2A dNBR mosaics & agreement (R2, R4)
 ├── scripts/run_b5_sentinel2_refined.py      # Audit B5: Refined dNBR>=0.35/0.40 VIIRS-only eval (cached S2)
 ├── scripts/plot_q1_bulletproofing_figure.py # Arial TrueType Fig. 7 & Fig. S3 generator from bulletproof_*.csv
-├── tests/test_pipeline.py                   # Unit tests (13/13): splits, causality, joint QA, calendar/spatial bootstraps & Holm
+├── tests/test_pipeline.py                   # Unit tests (14/14): splits, causality, QA, bootstraps, scene order & Holm
 └── pyproject.toml                           # Project dependencies and optional [gnn] / [ingest] extras
 └── LICENSE                                  # MIT License
 ```
 
 ## Reproducibility Scope
 - **Full 5-biome reproducibility (R1–R5):** Open-endpoint ingestion and 10-seed training for **R2–R5** (`src/wildfire_gnn/region2_ingest.py`, `scripts/run_biome_q1_suite.py`), operational 7-day FIRMS history across R1–R5 (`scripts/run_firms_hist_all_biomes.py`), cross-biome confirmatory/master/triplet/density audits (`scripts/compute_cross_biome_confirmatory.py`), all unit tests (`tests/test_pipeline.py`), vector figure generation from frozen CSVs (`scripts/plot_q1_four_biome_figures.py`), and all frozen CSV/JSON tables in `results/tables/` are included in this public MIT-licensed repository.
-- **Region 1 pre-aligned arrays (including the 2025–2026 frozen holdout):** `uv run python scripts/prepare_data.py` downloads and SHA-256-verifies `region1_data_bundle.zip` (`26.4 MiB`, built from public NASA FIRMS, MODIS MCD64A1, NASADEM, and NASA POWER datasets) directly from [GitHub Release `v1.3.0`](https://github.com/Drakonosinc/wildfire-gnn-argentina/releases/tag/v1.3.0), enabling full end-to-end reproduction of all five biomes without Google Drive credentials.
+- **Region 1 pre-aligned arrays (including the 2025–2026 frozen holdout):** `uv run python scripts/prepare_data.py` downloads and SHA-256-verifies `region1_data_bundle.zip` (`26.4 MiB`, built from public NASA FIRMS, MODIS MCD64A1, NASADEM, and NASA POWER datasets) directly from [GitHub Release `v1.3.1`](https://github.com/Drakonosinc/wildfire-gnn-argentina/releases/tag/v1.3.1), enabling full end-to-end reproduction of all five biomes without Google Drive credentials.
 
 ## Quick Start
 ```powershell
-# Core environment, unit tests (13 passed), and confirmatory/master table verification
+# Core environment, unit tests (14 passed), and confirmatory/master table verification
 uv sync
 uv run pytest -q
 uv run python scripts/compute_cross_biome_confirmatory.py
 
-# Download and SHA-256-verify Region 1 pre-aligned arrays (26.4 MiB) from Release v1.3.0
+# Download and SHA-256-verify Region 1 pre-aligned arrays (26.4 MiB) from Release v1.3.1
 uv run python scripts/prepare_data.py
 
 # Optional: install PyTorch & PyTorch Geometric for GPU neural training scripts
