@@ -1,13 +1,22 @@
-"""Audit B5: Independent optical burned-area validation via Sentinel-2 L2A dNBR (100% MODIS-free).
+"""Audit B5 (v1.3.0): External optical evaluation via Sentinel-2 L2A dNBR.
 
-Validates MCD64A1 burned-area labels and evaluates strictly VIIRS-only (zero-MODIS)
-walk-forward models against pure Sentinel-2 L2A dNBR labels across the top 3 peak-burn
-months (2022-2024) with low-cloud coverage in R2 Corrientes and R4 Delta del Parana.
+Upgrades from v1.2.0 to address all external audit points:
+  1. Ex-ante episode selection strictly by monthly VIIRS active-fire counts
+     (zero dependence on MCD64A1 burn counts).
+  2. Dual Scene Classification Layer (SCL) masking computed in a single STAC pass:
+     strict ``SCL in {4, 5}`` (vegetation, bare soil) vs. ``SCL in {4, 5, 7}``
+     (adding low-probability cloud / unclassified land, which can retain dark scars).
+  3. Spatial macro-block cluster bootstrap (25 contiguous 5x5 cell blocks shared
+     across pooled episodes, B=10,000, m=8 Holm) replacing i.i.d. cell resampling.
+  4. Honest framing: VIIRS-only predictors trained on MCD64A1 evaluated externally
+     against uncalibrated Sentinel-2 L2A dNBR spectral-change severity targets.
 
 Outputs:
   - results/tables/bulletproof_b5_sentinel2_agreement.csv
   - results/tables/bulletproof_b5_sentinel2_models.csv
   - results/tables/bulletproof_b5_sentinel2_bootstrap.csv
+  - results/tables/bulletproof_b5_sentinel2_refined_models.csv
+  - results/tables/bulletproof_b5_sentinel2_refined_bootstrap.csv
 """
 
 from __future__ import annotations
@@ -21,7 +30,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import torch
-from scipy.stats import mannwhitneyu
+from scipy.stats import mannwhitneyu, spearmanr
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,12 +53,18 @@ from wildfire_gnn.data import (  # noqa: E402
     select_regime_features,
 )
 from wildfire_gnn.fwi import add_firms_history_features  # noqa: E402
+from wildfire_gnn.metrics import paired_spatial_block_bootstrap  # noqa: E402
 from wildfire_gnn.region2_ingest import PC_STAC_URL, build_open_region_dataset  # noqa: E402
 
-CLEAR_SCL_CLASSES = (4, 5, 7)  # vegetation, bare/non-vegetated, unclassified low-cloud land
+SCL_STRICT = (4, 5)  # vegetation, non-vegetated/bare land
+SCL_INCL7 = (4, 5, 7)  # adds low-probability cloud / unclassified land (sensitivity)
+SCL_MODES = ("scl45", "scl457")
+SELECTION_BASIS = "viirs_exante_top3"
 SUB_PER_CELL = 50  # 25 * 50 = 1250 x 1250 raster (~250-300 m pixels)
 GRID_N = 25
 RAST_N = GRID_N * SUB_PER_CELL
+# 25 contiguous 5x5 spatial macro-blocks on the 25x25 grid (0..24)
+BLOCK_IDS_625 = (((np.arange(GRID_N * GRID_N) // GRID_N) // 5) * 5 + ((np.arange(GRID_N * GRID_N) % GRID_N) // 5)).astype(np.int64)
 
 
 def _parse_baseline(item: Any) -> float:
@@ -77,14 +92,27 @@ def _select_best_scenes_by_tile(
     max_cloud: float = 40.0,
     max_per_tile: int = 2,
 ) -> list[Any]:
-    items = list(
-        catalog.search(
-            collections=["sentinel-2-l2a"],
-            bbox=bbox,
-            datetime=f"{start.date()}/{end.date()}",
-            query={"eo:cloud_cover": {"lt": max_cloud}},
-        ).items()
-    )
+    last_exc: Exception | None = None
+    items: list[Any] = []
+    for attempt in range(4):
+        try:
+            items = list(
+                catalog.search(
+                    collections=["sentinel-2-l2a"],
+                    bbox=bbox,
+                    datetime=f"{start.date()}/{end.date()}",
+                    query={"eo:cloud_cover": {"lt": max_cloud}},
+                ).items()
+            )
+            last_exc = None
+            break
+        except Exception as exc:
+            last_exc = exc
+            wait_s = 5 * (attempt + 1)
+            print(f"    [STAC retry {attempt+1}/4] {exc}; sleeping {wait_s}s", flush=True)
+            time.sleep(wait_s)
+    if last_exc is not None:
+        raise last_exc
     by_tile: dict[str, list[Any]] = {}
     for it in items:
         tile = str(it.properties.get("s2:mgrs_tile") or it.id.split("_")[-2])
@@ -96,12 +124,13 @@ def _select_best_scenes_by_tile(
     return selected
 
 
-def _read_single_scene_nbr(
+def _read_single_scene_nbr_dual(
     it: Any,
     dst_transform: Any,
     h: int,
     w: int,
-) -> tuple[str, tuple[int, int, int, int] | None, np.ndarray | None]:
+) -> tuple[str, tuple[int, int, int, int] | None, np.ndarray | None, np.ndarray | None]:
+    """Read B08, B12, SCL once and return NBR arrays for both SCL {4,5} and SCL {4,5,7}."""
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.errors import WindowError
@@ -122,11 +151,11 @@ def _read_single_scene_nbr(
             try:
                 win = win.intersection(Window(0, 0, w, h))
             except WindowError:
-                return it.id, None, None
+                return it.id, None, None, None
             r0, c0 = int(win.row_off), int(win.col_off)
             wh, ww = int(win.height), int(win.width)
             if wh <= 0 or ww <= 0:
-                return it.id, None, None
+                return it.id, None, None, None
             with (
                 WarpedVRT(
                     s8, crs="EPSG:4326", transform=dst_transform,
@@ -149,111 +178,88 @@ def _read_single_scene_nbr(
                 scl = vscl.read(1, window=win).astype(np.uint8)
     except Exception as exc:
         print(f"    [S2 skip] {it.id}: {exc}", flush=True)
-        return it.id, None, None
+        return it.id, None, None, None
 
-    clear = np.isin(scl, CLEAR_SCL_CLASSES) & (b8_dn > 0.0) & (b12_dn > 0.0)
-    if not np.any(clear):
-        return it.id, None, None
+    pos_dn = (b8_dn > 0.0) & (b12_dn > 0.0)
+    clear_45 = np.isin(scl, SCL_STRICT) & pos_dn
+    clear_457 = np.isin(scl, SCL_INCL7) & pos_dn
+    if not np.any(clear_457):
+        return it.id, None, None, None
+
     b8 = np.clip((b8_dn - offset) / 10000.0, 0.0, 1.0)
     b12 = np.clip((b12_dn - offset) / 10000.0, 0.0, 1.0)
     denom = b8 + b12
-    valid = clear & (denom > 1e-4)
-    nbr = np.where(valid, (b8 - b12) / np.where(valid, denom, 1.0), np.nan).astype(np.float32)
-    return it.id, (r0, c0, r0 + wh, c0 + ww), nbr
+    ok_d = denom > 1e-4
+    nbr_raw = np.where(ok_d, (b8 - b12) / np.where(ok_d, denom, 1.0), np.nan).astype(np.float32)
+    nbr_45 = np.where(clear_45 & ok_d, nbr_raw, np.nan).astype(np.float32)
+    nbr_457 = np.where(clear_457 & ok_d, nbr_raw, np.nan).astype(np.float32)
+    return it.id, (r0, c0, r0 + wh, c0 + ww), nbr_45, nbr_457
 
 
-def _build_nbr_median_mosaic(
+def _build_nbr_median_mosaic_dual(
     items: list[Any],
     dst_transform: Any,
     dst_shape: tuple[int, int],
     label: str = "",
-) -> np.ndarray:
-    """Build a cloud-masked median NBR mosaic on the shared EPSG:4326 grid (parallel windowed COG reads)."""
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build cloud-masked median NBR mosaics for SCL {4,5} and SCL {4,5,7} in one STAC pass."""
     import warnings
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     h, w = dst_shape
     if not items:
-        return np.full((h, w), np.nan, dtype=np.float32)
+        empty = np.full((h, w), np.nan, dtype=np.float32)
+        return empty, empty.copy()
 
     max_layers = 10
-    stack = np.full((max_layers, h, w), np.nan, dtype=np.float32)
-    counts = np.zeros((h, w), dtype=np.int16)
+    stack_45 = np.full((max_layers, h, w), np.nan, dtype=np.float32)
+    counts_45 = np.zeros((h, w), dtype=np.int16)
+    stack_457 = np.full((max_layers, h, w), np.nan, dtype=np.float32)
+    counts_457 = np.zeros((h, w), dtype=np.int16)
 
     done = 0
     total = len(items)
     with ThreadPoolExecutor(max_workers=8) as ex:
-        futs = [ex.submit(_read_single_scene_nbr, it, dst_transform, h, w) for it in items]
+        futs = [ex.submit(_read_single_scene_nbr_dual, it, dst_transform, h, w) for it in items]
         for fut in as_completed(futs):
             done += 1
-            _, box, nbr = fut.result()
-            if nbr is not None and box is not None:
+            _, box, nbr_45, nbr_457 = fut.result()
+            if box is not None:
                 r0, c0, r1, c1 = box
-                cnt_sub = counts[r0:r1, c0:c1]
-                rem = np.isfinite(nbr) & (cnt_sub < max_layers)
-                if np.any(rem):
-                    rr, cc = np.nonzero(rem)
-                    stack[cnt_sub[rr, cc], r0 + rr, c0 + cc] = nbr[rr, cc]
-                    cnt_sub[rr, cc] += 1
+                if nbr_45 is not None:
+                    c_sub = counts_45[r0:r1, c0:c1]
+                    rem = np.isfinite(nbr_45) & (c_sub < max_layers)
+                    if np.any(rem):
+                        rr, cc = np.nonzero(rem)
+                        stack_45[c_sub[rr, cc], r0 + rr, c0 + cc] = nbr_45[rr, cc]
+                        c_sub[rr, cc] += 1
+                if nbr_457 is not None:
+                    c_sub = counts_457[r0:r1, c0:c1]
+                    rem = np.isfinite(nbr_457) & (c_sub < max_layers)
+                    if np.any(rem):
+                        rr, cc = np.nonzero(rem)
+                        stack_457[c_sub[rr, cc], r0 + rr, c0 + cc] = nbr_457[rr, cc]
+                        c_sub[rr, cc] += 1
             if done == 1 or done % 10 == 0 or done == total:
                 print(f"    [S2 {label}] {done}/{total} scenes processed", flush=True)
 
-    out = np.full((h, w), np.nan, dtype=np.float32)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)
-        for r0 in range(0, h, 250):
-            r1 = min(h, r0 + 250)
-            sl = stack[:, r0:r1, :]
-            has_any = np.any(np.isfinite(sl), axis=0)
-            if np.any(has_any):
-                med = np.nanmedian(sl, axis=0).astype(np.float32)
-                out[r0:r1, :] = np.where(has_any, med, np.nan)
-    return out
+    def _collapse(stack: np.ndarray) -> np.ndarray:
+        out = np.full((h, w), np.nan, dtype=np.float32)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            for r0 in range(0, h, 250):
+                r1 = min(h, r0 + 250)
+                sl = stack[:, r0:r1, :]
+                has_any = np.any(np.isfinite(sl), axis=0)
+                if np.any(has_any):
+                    med = np.nanmedian(sl, axis=0).astype(np.float32)
+                    out[r0:r1, :] = np.where(has_any, med, np.nan)
+        return out
+
+    return _collapse(stack_45), _collapse(stack_457)
 
 
-def _compute_episode_s2_labels(
-    catalog: Any,
-    reg: dict[str, Any],
-    ym: str,
-) -> tuple[dict[str, np.ndarray], dict[str, Any]] | None:
-    from rasterio.transform import from_bounds
-
-    lat_min, lat_max = float(reg["lat_min"]), float(reg["lat_max"])
-    lon_min, lon_max = float(reg["lon_min"]), float(reg["lon_max"])
-    bbox = [lon_min, lat_min, lon_max, lat_max]
-    m_start, m_end = _month_bounds(ym)
-
-    # Try standard [45d pre, 40d post] window; widen to [60d pre, 60d post] if sparse
-    pre_items, post_items = [], []
-    for pre_d1, pre_d2, post_d1, post_d2, max_cc in (
-        (45, 5, 1, 40, 35.0),
-        (60, 2, 1, 60, 45.0),
-    ):
-        pre_items = _select_best_scenes_by_tile(
-            catalog, bbox, m_start - pd.Timedelta(days=pre_d1), m_start - pd.Timedelta(days=pre_d2), max_cloud=max_cc, max_per_tile=2
-        )
-        post_items = _select_best_scenes_by_tile(
-            catalog, bbox, m_end + pd.Timedelta(days=post_d1), m_end + pd.Timedelta(days=post_d2), max_cloud=max_cc, max_per_tile=2
-        )
-        if len(pre_items) >= 4 and len(post_items) >= 4:
-            break
-
-    print(f"  [S2 {reg['slug']} {ym}] pre_scenes={len(pre_items)}, post_scenes={len(post_items)}", flush=True)
-    if len(pre_items) < 2 or len(post_items) < 2:
-        return None
-
-    dst_transform = from_bounds(lon_min, lat_min, lon_max, lat_max, RAST_N, RAST_N)
-    nbr_pre = _build_nbr_median_mosaic(pre_items, dst_transform, (RAST_N, RAST_N), label=f"{reg['slug']} {ym} pre")
-    nbr_post = _build_nbr_median_mosaic(post_items, dst_transform, (RAST_N, RAST_N), label=f"{reg['slug']} {ym} post")
-    dnbr = nbr_pre - nbr_post
-
-    # Cell area in km^2 (latitude-adjusted)
-    dlat_km = 111.32 * (lat_max - lat_min) / GRID_N
-    dlon_km = 111.32 * np.cos(np.radians(0.5 * (lat_min + lat_max))) * (lon_max - lon_min) / GRID_N
-    cell_area_km2 = float(dlat_km * dlon_km)
-    px_area_km2 = cell_area_km2 / float(SUB_PER_CELL * SUB_PER_CELL)
-
-    # Reshape into (25, 50, 25, 50) -> (625, 2500) matching assign_grid_cell (row 0 = top/lat_max)
+def _aggregate_dnbr_to_grid(dnbr: np.ndarray, px_area_km2: float, prefix: str) -> dict[str, np.ndarray]:
     blocks = dnbr.reshape(GRID_N, SUB_PER_CELL, GRID_N, SUB_PER_CELL).transpose(0, 2, 1, 3).reshape(GRID_N * GRID_N, -1)
     valid_m = np.isfinite(blocks)
     valid_frac = valid_m.mean(axis=1)
@@ -273,32 +279,86 @@ def _compute_episode_s2_labels(
         area_015[cid] = float((vals >= 0.15).sum() * px_area_km2)
         area_020[cid] = float((vals >= 0.20).sum() * px_area_km2)
 
-    # >= 0.25 km^2 (~1 MODIS 500 m pixel equivalent)
-    s2_burned_015 = (s2_valid & (area_015 >= 0.25)).astype(np.uint8)
-    s2_burned_020 = (s2_valid & (area_020 >= 0.25)).astype(np.uint8)
+    return {
+        f"{prefix}_s2_valid": s2_valid.astype(np.uint8),
+        f"{prefix}_valid_frac": valid_frac.astype(np.float32),
+        f"{prefix}_dnbr_p95": dnbr_p95,
+        f"{prefix}_dnbr_max": dnbr_max,
+        f"{prefix}_s2_burned_015": (s2_valid & (area_015 >= 0.25)).astype(np.uint8),
+        f"{prefix}_s2_burned_020": (s2_valid & (area_020 >= 0.25)).astype(np.uint8),
+        f"{prefix}_area_015_km2": area_015,
+        f"{prefix}_area_020_km2": area_020,
+    }
+
+
+def _compute_episode_s2_dual_labels(
+    catalog: Any,
+    reg: dict[str, Any],
+    ym: str,
+) -> tuple[dict[str, np.ndarray], dict[str, Any]] | None:
+    from rasterio.transform import from_bounds
+
+    lat_min, lat_max = float(reg["lat_min"]), float(reg["lat_max"])
+    lon_min, lon_max = float(reg["lon_min"]), float(reg["lon_max"])
+    bbox = [lon_min, lat_min, lon_max, lat_max]
+    m_start, m_end = _month_bounds(ym)
+
+    pre_items, post_items = [], []
+    for pre_d1, pre_d2, post_d1, post_d2, max_cc in (
+        (45, 5, 1, 40, 35.0),
+        (60, 2, 1, 60, 45.0),
+    ):
+        pre_items = _select_best_scenes_by_tile(
+            catalog, bbox, m_start - pd.Timedelta(days=pre_d1), m_start - pd.Timedelta(days=pre_d2), max_cloud=max_cc, max_per_tile=2
+        )
+        post_items = _select_best_scenes_by_tile(
+            catalog, bbox, m_end + pd.Timedelta(days=post_d1), m_end + pd.Timedelta(days=post_d2), max_cloud=max_cc, max_per_tile=2
+        )
+        if len(pre_items) >= 4 and len(post_items) >= 4:
+            break
+
+    print(f"  [S2 {reg['slug']} {ym}] pre_scenes={len(pre_items)}, post_scenes={len(post_items)}", flush=True)
+    if len(pre_items) < 2 or len(post_items) < 2:
+        return None
+
+    dst_transform = from_bounds(lon_min, lat_min, lon_max, lat_max, RAST_N, RAST_N)
+    pre_45, pre_457 = _build_nbr_median_mosaic_dual(pre_items, dst_transform, (RAST_N, RAST_N), label=f"{reg['slug']} {ym} pre")
+    post_45, post_457 = _build_nbr_median_mosaic_dual(post_items, dst_transform, (RAST_N, RAST_N), label=f"{reg['slug']} {ym} post")
+
+    dlat_km = 111.32 * (lat_max - lat_min) / GRID_N
+    dlon_km = 111.32 * np.cos(np.radians(0.5 * (lat_min + lat_max))) * (lon_max - lon_min) / GRID_N
+    px_area_km2 = float((dlat_km * dlon_km) / float(SUB_PER_CELL * SUB_PER_CELL))
+
+    out: dict[str, np.ndarray] = {}
+    out.update(_aggregate_dnbr_to_grid(pre_45 - post_45, px_area_km2, "scl45"))
+    out.update(_aggregate_dnbr_to_grid(pre_457 - post_457, px_area_km2, "scl457"))
     meta = {
         "episode_ym": ym,
         "pre_scenes": len(pre_items),
         "post_scenes": len(post_items),
-        "mean_valid_frac": float(valid_frac.mean()),
-        "n_valid_cells": int(s2_valid.sum()),
-        "px_area_km2": float(px_area_km2),
+        "n_valid_scl45": int(out["scl45_s2_valid"].sum()),
+        "n_valid_scl457": int(out["scl457_s2_valid"].sum()),
+        "mean_valid_frac_scl45": float(out["scl45_valid_frac"].mean()),
+        "mean_valid_frac_scl457": float(out["scl457_valid_frac"].mean()),
+        "px_area_km2": px_area_km2,
     }
-    return {
-        "s2_valid": s2_valid.astype(np.uint8),
-        "dnbr_p95": dnbr_p95,
-        "dnbr_max": dnbr_max,
-        "s2_burned_015": s2_burned_015,
-        "s2_burned_020": s2_burned_020,
-        "area_015_km2": area_015,
-        "area_020_km2": area_020,
-    }, meta
+    return out, meta
 
 
-def _agreement_row(
+def _f1_bin(y_true: np.ndarray, y_pred: np.ndarray) -> tuple[int, float, float, float]:
+    ov = int(((y_true == 1) & (y_pred == 1)).sum())
+    prec = ov / max(1, int(y_pred.sum()))
+    rec = ov / max(1, int(y_true.sum()))
+    f1 = 2.0 * prec * rec / max(1e-9, prec + rec)
+    return ov, prec, rec, f1
+
+
+def _agreement_row_dual(
     biome: str,
     slug: str,
     episode: str,
+    scl_mode: str,
+    viirs_detections: int,
     s2_valid: np.ndarray,
     mcd_burned: np.ndarray,
     s2_015: np.ndarray,
@@ -310,16 +370,13 @@ def _agreement_row(
     b15 = s2_015[v].astype(int)
     b20 = s2_020[v].astype(int)
     p95 = dnbr_p95[v].astype(np.float64)
+    b35 = (p95 >= 0.35).astype(int)
+    b40 = (p95 >= 0.40).astype(int)
 
-    ov15 = int(((m == 1) & (b15 == 1)).sum())
-    prec15 = ov15 / max(1, int(b15.sum()))
-    rec15 = ov15 / max(1, int(m.sum()))
-    f1_15 = 2 * prec15 * rec15 / max(1e-9, prec15 + rec15)
-
-    ov20 = int(((m == 1) & (b20 == 1)).sum())
-    prec20 = ov20 / max(1, int(b20.sum()))
-    rec20 = ov20 / max(1, int(m.sum()))
-    f1_20 = 2 * prec20 * rec20 / max(1e-9, prec20 + rec20)
+    ov15, prec15, rec15, f1_15 = _f1_bin(m, b15)
+    ov20, _, _, f1_20 = _f1_bin(m, b20)
+    _, _, _, f1_35 = _f1_bin(m, b35)
+    _, _, _, f1_40 = _f1_bin(m, b40)
 
     has_both = (m.sum() > 0) and ((1 - m).sum() > 0)
     auc = float(roc_auc_score(m, p95)) if has_both else np.nan
@@ -331,16 +388,23 @@ def _agreement_row(
         "biome": biome,
         "slug": slug,
         "episode": episode,
+        "scl_mode": scl_mode,
+        "selection_basis": SELECTION_BASIS,
+        "viirs_detections": int(viirs_detections),
         "n_valid_cells": int(v.sum()),
         "mcd_burned_cells": int(m.sum()),
         "s2_burned_015": int(b15.sum()),
         "s2_burned_020": int(b20.sum()),
+        "s2_burned_p95_035": int(b35.sum()),
+        "s2_burned_p95_040": int(b40.sum()),
         "overlap_015": ov15,
         "precision_015": prec15,
         "recall_015": rec15,
         "f1_015": f1_15,
         "overlap_020": ov20,
         "f1_020": f1_20,
+        "f1_035": f1_35,
+        "f1_040": f1_40,
         "roc_auc_dnbr_p95_vs_mcd": auc,
         "median_dnbr_p95_burned": med_b,
         "median_dnbr_p95_unburned": med_u,
@@ -348,42 +412,14 @@ def _agreement_row(
     }
 
 
-def _paired_cell_bootstrap(
-    y: np.ndarray,
-    pa: np.ndarray,
-    pb: np.ndarray,
-    n_boot: int = 10000,
-    seed: int = 42,
-) -> dict[str, float]:
-    rng = np.random.default_rng(seed)
-    y_i = np.asarray(y, dtype=np.uint8)
-    pa_f = np.asarray(pa, dtype=np.float64)
-    pb_f = np.asarray(pb, dtype=np.float64)
-    ap_a = float(average_precision_score(y_i, pa_f))
-    ap_b = float(average_precision_score(y_i, pb_f))
-    obs = ap_a - ap_b
-    n = len(y_i)
-    deltas = np.empty(n_boot, dtype=np.float64)
-    valid = 0
-    for i in range(n_boot):
-        idx = rng.integers(0, n, size=n)
-        ys = y_i[idx]
-        if ys.sum() == 0 or ys.sum() == n:
-            continue
-        deltas[valid] = average_precision_score(ys, pa_f[idx]) - average_precision_score(ys, pb_f[idx])
-        valid += 1
-    d = deltas[:valid]
-    if valid == 0:
-        return {"ap_a": ap_a, "ap_b": ap_b, "delta_ap": obs, "ci95_low": np.nan, "ci95_high": np.nan, "p_ap": 1.0}
-    lo, hi = np.percentile(d, [2.5, 97.5])
-    # Two-sided bootstrap p-value centered on null
-    p_ge = (np.sum(d >= 0.0) + 1.0) / (valid + 1.0)
-    p_le = (np.sum(d <= 0.0) + 1.0) / (valid + 1.0)
-    p_two = float(min(1.0, 2.0 * min(p_ge, p_le)))
-    return {"ap_a": ap_a, "ap_b": ap_b, "delta_ap": obs, "ci95_low": float(lo), "ci95_high": float(hi), "p_ap": p_two}
+def _rank_months_by_viirs(v_df: pd.DataFrame, start_ym: str = "2022-01", end_ym: str = "2024-12") -> pd.Series:
+    dt = pd.to_datetime(v_df["acq_date"], errors="coerce")
+    ym = dt.dt.strftime("%Y-%m")
+    in_wf = (ym >= start_ym) & (ym <= end_ym)
+    return ym[in_wf].value_counts().sort_values(ascending=False)
 
 
-def _train_viirs_only_wf_preds(
+def _train_or_load_viirs_only_wf_preds(
     cfg: dict[str, Any],
     rkey: str,
     slug: str,
@@ -391,8 +427,24 @@ def _train_viirs_only_wf_preds(
     device: torch.device,
     tables_dir: Path,
     raw_dir: Path,
+    v_df: pd.DataFrame | None = None,
 ) -> tuple[dict[str, np.ndarray], pd.DatetimeIndex]:
-    """Train strictly VIIRS-only (zero-MODIS) 5-seed WF 2022-2024 models and return daily ens preds."""
+    """Train strictly VIIRS-only (zero-MODIS) 5-seed WF 2022-2024 models (cached to disk)."""
+    pred_cache_dir = raw_dir / "b5_preds_cache"
+    pred_cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = pred_cache_dir / f"b5_viirs_wf_{slug}.npz"
+    model_names = [
+        "lightgbm_dayt", "lightgbm_hist",
+        "xgboost_dayt", "xgboost_hist",
+        "cnn_3x3_dayt", "cnn_3x3_hist",
+        "gatv2_full_dayt", "gatv2_full_hist",
+    ]
+    if cache_path.is_file():
+        z = np.load(cache_path, allow_pickle=False)
+        if all(m in z.files for m in model_names) and "d_pool_ns" in z.files:
+            print(f"  [B5 VIIRS-only {slug}] Loaded cached predictions from {cache_path.name}", flush=True)
+            return {m: z[m].astype(np.float32) for m in model_names}, pd.DatetimeIndex(z["d_pool_ns"])
+
     seeds_5 = [int(s) for s in cfg["evaluation"]["seeds"]]
     years = [2022, 2023, 2024]
     ev_cfg = cfg["evaluation"]
@@ -400,7 +452,9 @@ def _train_viirs_only_wf_preds(
     bs_cuda = 64 if device.type == "cuda" else 8
     firms_names = list(cfg["features"]["firms_own_7"]) + list(cfg["features"]["firms_neighbor_3"])
 
-    empty_m, v_df = _fetch_firms_range(list(range(2018, 2025)), raw_dir, cfg[rkey], include_modis=False)
+    empty_m = pd.DataFrame(columns=["acq_date", "acq_time", "latitude", "longitude", "frp", "confidence"])
+    if v_df is None:
+        empty_m, v_df = _fetch_firms_range(list(range(2018, 2025)), raw_dir, cfg[rkey], include_modis=False)
     X_f_vo, st_v = build_firms_features_from_frames(empty_m, v_df, base.input_dates, cfg, region_cfg=cfg[rkey])
     print(f"  [B5 VIIRS-only {slug}] matched={st_v['panel_matched_detections']}, active_cd={st_v['active_cell_days']}", flush=True)
 
@@ -449,7 +503,146 @@ def _train_viirs_only_wf_preds(
     del c35, c39
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+
+    np.savez_compressed(cache_path, d_pool_ns=d_pool.asi8, **ens_preds)
     return ens_preds, d_pool
+
+
+def evaluate_dual_scl_tables(
+    rkey: str,
+    slug: str,
+    selected_eps: list[tuple[str, dict[str, np.ndarray], np.ndarray, int]],
+    ens_preds: dict[str, np.ndarray],
+    d_pool: pd.DatetimeIndex,
+    n_boot: int = 10000,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[pd.DataFrame], list[pd.DataFrame]]:
+    """Compute agreement, baseline-015/020, and refined-035/040 tables with 5x5 spatial-block bootstrap."""
+    agr_rows: list[dict[str, Any]] = []
+    mod_base_rows: list[dict[str, Any]] = []
+    mod_ref_rows: list[dict[str, Any]] = []
+    boot_base_dfs: list[pd.DataFrame] = []
+    boot_ref_dfs: list[pd.DataFrame] = []
+
+    for scl_mode in SCL_MODES:
+        # Per-episode agreement rows + detect clean single R4 episodes (AUC >= 0.65 under scl45)
+        for ym, s2_d, mcd_ep, v_cnt in selected_eps:
+            r_ep = _agreement_row_dual(
+                rkey, slug, ym, scl_mode, v_cnt,
+                s2_d[f"{scl_mode}_s2_valid"], mcd_ep,
+                s2_d[f"{scl_mode}_s2_burned_015"], s2_d[f"{scl_mode}_s2_burned_020"],
+                s2_d[f"{scl_mode}_dnbr_p95"],
+            )
+            agr_rows.append(r_ep)
+            print(
+                f"  [B5 {slug} | {scl_mode} | {ym}] viirs={v_cnt:,} valid={r_ep['n_valid_cells']} mcd={r_ep['mcd_burned_cells']} "
+                f"p95>=0.35:{r_ep['s2_burned_p95_035']} F1_35={r_ep['f1_035']:.3f} AUC={r_ep['roc_auc_dnbr_p95_vs_mcd']:.3f} p={r_ep['mannwhitney_p']:.2e}",
+                flush=True,
+            )
+
+        pool_v = np.concatenate([e[1][f"{scl_mode}_s2_valid"] for e in selected_eps])
+        pool_mcd = np.concatenate([e[2] for e in selected_eps])
+        pool_015 = np.concatenate([e[1][f"{scl_mode}_s2_burned_015"] for e in selected_eps])
+        pool_020 = np.concatenate([e[1][f"{scl_mode}_s2_burned_020"] for e in selected_eps])
+        pool_p95 = np.concatenate([e[1][f"{scl_mode}_dnbr_p95"] for e in selected_eps])
+        tot_viirs = int(sum(e[3] for e in selected_eps))
+        r_pool = _agreement_row_dual(rkey, slug, "POOLED_3EP", scl_mode, tot_viirs, pool_v, pool_mcd, pool_015, pool_020, pool_p95)
+        agr_rows.append(r_pool)
+        print(
+            f"  [B5 {slug} | {scl_mode} | POOLED_3EP] valid={r_pool['n_valid_cells']} mcd={r_pool['mcd_burned_cells']} "
+            f"p95>=0.35:{r_pool['s2_burned_p95_035']} F1_35={r_pool['f1_035']:.3f} AUC={r_pool['roc_auc_dnbr_p95_vs_mcd']:.3f} "
+            f"med_b={r_pool['median_dnbr_p95_burned']:.3f} med_u={r_pool['median_dnbr_p95_unburned']:.3f} p={r_pool['mannwhitney_p']:.2e}",
+            flush=True,
+        )
+
+        # Build subsets: POOLED_3EP + individual episodes for R4 (so clean winter episode is always evaluated)
+        subsets: list[tuple[str, list[tuple[str, dict[str, np.ndarray], np.ndarray, int]]]] = [("POOLED_3EP", selected_eps)]
+        if slug == "delta_parana":
+            for ep in selected_eps:
+                subsets.append((f"EP_{ep[0].replace('-', '_')}", [ep]))
+
+        for sub_name, eps_sub in subsets:
+            pv = np.concatenate([e[1][f"{scl_mode}_s2_valid"] for e in eps_sub]).astype(bool)
+            pblk = np.tile(BLOCK_IDS_625, len(eps_sub))[pv]
+            pmcd = np.concatenate([e[2] for e in eps_sub])[pv].astype(np.uint8)
+            p015 = np.concatenate([e[1][f"{scl_mode}_s2_burned_015"] for e in eps_sub])[pv].astype(np.uint8)
+            p020 = np.concatenate([e[1][f"{scl_mode}_s2_burned_020"] for e in eps_sub])[pv].astype(np.uint8)
+            pp95 = np.concatenate([e[1][f"{scl_mode}_dnbr_p95"] for e in eps_sub])[pv].astype(np.float64)
+
+            ep_p: dict[str, np.ndarray] = {}
+            for mname, parr in ens_preds.items():
+                plist = []
+                for ym, _, _, _ in eps_sub:
+                    ms, me = _month_bounds(ym)
+                    em = (d_pool >= ms) & (d_pool <= me)
+                    pc = np.clip(parr[em].astype(np.float64), 0.0, 1.0)
+                    plist.append((1.0 - np.prod(1.0 - pc, axis=0)).astype(np.float32))
+                ep_p[mname] = np.concatenate(plist)[pv]
+
+            if sub_name == "POOLED_3EP":
+                for mname, pvec in ep_p.items():
+                    mod_base_rows.append({
+                        "biome": rkey, "slug": slug, "scl_mode": scl_mode,
+                        "selection_basis": SELECTION_BASIS,
+                        "n_valid_ep_cells": int(pv.sum()),
+                        "s2_pos_015": int(p015.sum()), "s2_pos_020": int(p020.sum()), "mcd_pos": int(pmcd.sum()),
+                        "model": mname,
+                        "ap_s2_015": float(average_precision_score(p015, pvec)) if p015.sum() > 0 else np.nan,
+                        "roc_s2_015": float(roc_auc_score(p015, pvec)) if (0 < p015.sum() < len(p015)) else np.nan,
+                        "ap_s2_020": float(average_precision_score(p020, pvec)) if p020.sum() > 0 else np.nan,
+                        "roc_s2_020": float(roc_auc_score(p020, pvec)) if (0 < p020.sum() < len(p020)) else np.nan,
+                        "ap_mcd": float(average_precision_score(pmcd, pvec)) if pmcd.sum() > 0 else np.nan,
+                    })
+                if 0 < p015.sum() < len(p015):
+                    bl = []
+                    for ma, mb in CONTRASTS_8:
+                        bt = paired_spatial_block_bootstrap(p015, ep_p[ma], ep_p[mb], pblk, n_boot=n_boot, seed=42)
+                        bl.append({
+                            "biome": rkey, "slug": slug, "scl_mode": scl_mode,
+                            "selection_basis": SELECTION_BASIS,
+                            "bootstrap_unit": "spatial_block_5x5",
+                            "target": "s2_burned_015", "model_a": ma, "model_b": mb, **bt,
+                        })
+                    dfb = pd.DataFrame(bl)
+                    dfb["p_holm_ap"] = holm_bonferroni(dfb["p_ap"].to_numpy())
+                    boot_base_dfs.append(dfb)
+
+            t_map = {
+                "s2_p95_ge_035": (pp95 >= 0.35).astype(np.uint8),
+                "s2_p95_ge_040": (pp95 >= 0.40).astype(np.uint8),
+                "mcd_ep": pmcd,
+            }
+            for mname, pvec in ep_p.items():
+                rho, rho_p = spearmanr(pvec, pp95)
+                row: dict[str, Any] = {
+                    "biome": rkey, "slug": slug, "scl_mode": scl_mode,
+                    "selection_basis": SELECTION_BASIS,
+                    "subset": sub_name, "n_valid_cells": int(len(pp95)), "model": mname,
+                    "spearman_dnbr_p95": float(rho), "spearman_p": float(rho_p),
+                }
+                for tname, yvec in t_map.items():
+                    row[f"pos_{tname}"] = int(yvec.sum())
+                    row[f"ap_{tname}"] = float(average_precision_score(yvec, pvec)) if yvec.sum() > 0 else np.nan
+                    row[f"roc_{tname}"] = float(roc_auc_score(yvec, pvec)) if (0 < yvec.sum() < len(yvec)) else np.nan
+                mod_ref_rows.append(row)
+
+            for tname in ("s2_p95_ge_035", "s2_p95_ge_040"):
+                yvec = t_map[tname]
+                if yvec.sum() == 0 or yvec.sum() == len(yvec):
+                    continue
+                bl = []
+                for ma, mb in CONTRASTS_8:
+                    bt = paired_spatial_block_bootstrap(yvec, ep_p[ma], ep_p[mb], pblk, n_boot=n_boot, seed=42)
+                    bl.append({
+                        "biome": rkey, "slug": slug, "scl_mode": scl_mode,
+                        "selection_basis": SELECTION_BASIS,
+                        "bootstrap_unit": "spatial_block_5x5",
+                        "subset": sub_name, "target": tname, "model_a": ma, "model_b": mb, **bt,
+                    })
+                dfb = pd.DataFrame(bl)
+                dfb["p_holm_ap"] = holm_bonferroni(dfb["p_ap"].to_numpy())
+                boot_ref_dfs.append(dfb)
+
+    return agr_rows, mod_base_rows, mod_ref_rows, boot_base_dfs, boot_ref_dfs
 
 
 def main() -> None:
@@ -468,128 +661,78 @@ def main() -> None:
 
     catalog = pystac_client.Client.open(PC_STAC_URL, modifier=planetary_computer.sign_inplace)
 
-    agr_rows: list[dict[str, Any]] = []
-    mod_rows: list[dict[str, Any]] = []
-    boot_rows: list[dict[str, Any]] = []
+    agr_all: list[dict[str, Any]] = []
+    mod_base_all: list[dict[str, Any]] = []
+    mod_ref_all: list[dict[str, Any]] = []
+    boot_base_all: list[pd.DataFrame] = []
+    boot_ref_all: list[pd.DataFrame] = []
 
     for rkey in ("region2_corrientes", "region4_delta_parana"):
         slug = BIOME_SLUGS[rkey]
         reg = cfg[rkey]
-        print(f"\n================ AUDIT B5: Sentinel-2 L2A dNBR ({slug}) ================", flush=True)
+        print(f"\n================ AUDIT B5 v1.3.0: Ex-Ante VIIRS + Dual-SCL S2 dNBR ({slug}) ================", flush=True)
         base, _, _ = build_open_region_dataset(cfg, rkey, raw_dir, proc_dir)
+        _, v_df = _fetch_firms_range(list(range(2018, 2025)), raw_dir, reg, include_modis=False)
+        viirs_monthly = _rank_months_by_viirs(v_df, "2022-01", "2024-12")
+        print(f"  [B5 {slug}] Top 10 ex-ante VIIRS months (2022-2024):\n{viirs_monthly.head(10).to_string()}", flush=True)
 
         wf_mask = (base.target_dates >= pd.Timestamp("2022-01-01")) & (base.target_dates <= pd.Timestamp("2024-12-31"))
         wf_dates = base.target_dates[wf_mask]
         wf_y = base.y[wf_mask]
-        ym_series = wf_dates.strftime("%Y-%m")
-        monthly_counts = pd.Series(wf_y.sum(axis=1)).groupby(ym_series).sum().sort_values(ascending=False)
-        print(f"  [B5 {slug}] Top 8 burn months (2022-2024):\n{monthly_counts.head(8).to_string()}", flush=True)
 
-        selected_eps: list[tuple[str, dict[str, np.ndarray], np.ndarray]] = []
-        for ym in monthly_counts.index[:10]:
+        selected_eps: list[tuple[str, dict[str, np.ndarray], np.ndarray, int]] = []
+        for ym, v_cnt in viirs_monthly.head(10).items():
             if len(selected_eps) >= 3:
                 break
-            ep_cache = cache_dir / f"s2_{slug}_{ym}.npz"
+            ep_cache = cache_dir / f"s2_dual_{slug}_{ym}.npz"
             if ep_cache.is_file():
                 z = np.load(ep_cache, allow_pickle=False)
                 s2_d = {k: z[k] for k in z.files}
-                n_val = int(s2_d["s2_valid"].sum())
+                n_val_45 = int(s2_d["scl45_s2_valid"].sum())
+                n_val_457 = int(s2_d["scl457_s2_valid"].sum())
+                print(f"  [B5 {slug} {ym}] Loaded dual-SCL cache (valid45={n_val_45}/625, valid457={n_val_457}/625)", flush=True)
             else:
-                res = _compute_episode_s2_labels(catalog, reg, ym)
+                res = _compute_episode_s2_dual_labels(catalog, reg, ym)
                 if res is None:
                     continue
                 s2_d, meta = res
-                n_val = meta["n_valid_cells"]
-                if n_val < int(0.50 * 625):
-                    print(f"  [B5 {slug} {ym}] Skipping: only {n_val}/625 clear cells (<50%).", flush=True)
-                    continue
+                n_val_45 = meta["n_valid_scl45"]
+                n_val_457 = meta["n_valid_scl457"]
                 np.savez_compressed(ep_cache, **s2_d)
+                print(f"  [B5 {slug} {ym}] Built dual-SCL mosaic (valid45={n_val_45}/625, valid457={n_val_457}/625)", flush=True)
+
+            if n_val_45 < int(0.50 * 625):
+                print(f"  [B5 {slug} {ym}] Skipping: only {n_val_45}/625 strict SCL{{4,5}} clear cells (<50%).", flush=True)
+                continue
 
             m_start, m_end = _month_bounds(ym)
             ep_mask = (wf_dates >= m_start) & (wf_dates <= m_end)
             mcd_ep = (wf_y[ep_mask].sum(axis=0) > 0).astype(np.uint8)
-            row_ep = _agreement_row(
-                rkey, slug, ym, s2_d["s2_valid"], mcd_ep, s2_d["s2_burned_015"], s2_d["s2_burned_020"], s2_d["dnbr_p95"]
-            )
-            agr_rows.append(row_ep)
-            print(
-                f"  [B5 {slug} {ym}] valid={row_ep['n_valid_cells']} mcd={row_ep['mcd_burned_cells']} "
-                f"s2_015={row_ep['s2_burned_015']} F1={row_ep['f1_015']:.3f} AUC={row_ep['roc_auc_dnbr_p95_vs_mcd']:.3f} "
-                f"p={row_ep['mannwhitney_p']:.2e}",
-                flush=True,
-            )
-            selected_eps.append((ym, s2_d, mcd_ep))
+            selected_eps.append((ym, s2_d, mcd_ep, int(v_cnt)))
 
+        if len(selected_eps) < 3:
+            print(f"  [B5 WARNING] {slug}: found only {len(selected_eps)}/3 ex-ante VIIRS months with >=50% strict SCL{{4,5}} coverage!", flush=True)
         if not selected_eps:
-            print(f"  [B5 ERROR] No usable Sentinel-2 episodes found for {slug}!", flush=True)
             continue
 
-        # Pooled agreement row
-        pool_v = np.concatenate([e[1]["s2_valid"] for e in selected_eps])
-        pool_mcd = np.concatenate([e[2] for e in selected_eps])
-        pool_s2_015 = np.concatenate([e[1]["s2_burned_015"] for e in selected_eps])
-        pool_s2_020 = np.concatenate([e[1]["s2_burned_020"] for e in selected_eps])
-        pool_p95 = np.concatenate([e[1]["dnbr_p95"] for e in selected_eps])
-        row_pool = _agreement_row(rkey, slug, "POOLED_3EP", pool_v, pool_mcd, pool_s2_015, pool_s2_020, pool_p95)
-        agr_rows.append(row_pool)
-        print(
-            f"  [B5 {slug} POOLED_3EP] valid={row_pool['n_valid_cells']} mcd={row_pool['mcd_burned_cells']} "
-            f"s2_015={row_pool['s2_burned_015']} F1={row_pool['f1_015']:.3f} AUC={row_pool['roc_auc_dnbr_p95_vs_mcd']:.3f} "
-            f"med_b={row_pool['median_dnbr_p95_burned']:.3f} med_u={row_pool['median_dnbr_p95_unburned']:.3f} p={row_pool['mannwhitney_p']:.2e}",
-            flush=True,
-        )
-        pd.DataFrame(agr_rows).to_csv(tables_dir / "bulletproof_b5_sentinel2_agreement.csv", index=False)
+        ens_preds, d_pool = _train_or_load_viirs_only_wf_preds(cfg, rkey, slug, base, device, tables_dir, raw_dir, v_df=v_df)
+        agr_r, mb_r, mr_r, bb_d, br_d = evaluate_dual_scl_tables(rkey, slug, selected_eps, ens_preds, d_pool, n_boot=10000)
+        agr_all.extend(agr_r)
+        mod_base_all.extend(mb_r)
+        mod_ref_all.extend(mr_r)
+        boot_base_all.extend(bb_d)
+        boot_ref_all.extend(br_d)
 
-        # Train VIIRS-only (zero-MODIS) models & evaluate against PURE Sentinel-2 dNBR labels!
-        ens_preds, d_pool = _train_viirs_only_wf_preds(cfg, rkey, slug, base, device, tables_dir, raw_dir)
-        ep_probs: dict[str, np.ndarray] = {}
-        v_mask = pool_v.astype(bool)
-        y15_v = pool_s2_015[v_mask].astype(np.uint8)
-        y20_v = pool_s2_020[v_mask].astype(np.uint8)
-        mcd_v = pool_mcd[v_mask].astype(np.uint8)
+        # Incremental checkpoints
+        pd.DataFrame(agr_all).to_csv(tables_dir / "bulletproof_b5_sentinel2_agreement.csv", index=False)
+        pd.DataFrame(mod_base_all).to_csv(tables_dir / "bulletproof_b5_sentinel2_models.csv", index=False)
+        if boot_base_all:
+            pd.concat(boot_base_all, ignore_index=True).to_csv(tables_dir / "bulletproof_b5_sentinel2_bootstrap.csv", index=False)
+        pd.DataFrame(mod_ref_all).to_csv(tables_dir / "bulletproof_b5_sentinel2_refined_models.csv", index=False)
+        if boot_ref_all:
+            pd.concat(boot_ref_all, ignore_index=True).to_csv(tables_dir / "bulletproof_b5_sentinel2_refined_bootstrap.csv", index=False)
 
-        for mname, parr in ens_preds.items():
-            ep_p_list = []
-            for ym, _, _ in selected_eps:
-                m_start, m_end = _month_bounds(ym)
-                em = (d_pool >= m_start) & (d_pool <= m_end)
-                p_clip = np.clip(parr[em].astype(np.float64), 0.0, 1.0)
-                # Cumulative probability of >=1 burn event during the episode month
-                p_ep = (1.0 - np.prod(1.0 - p_clip, axis=0)).astype(np.float32)
-                ep_p_list.append(p_ep)
-            p_pool_v = np.concatenate(ep_p_list)[v_mask]
-            ep_probs[mname] = p_pool_v
-            ap_015 = float(average_precision_score(y15_v, p_pool_v)) if y15_v.sum() > 0 else np.nan
-            auc_015 = float(roc_auc_score(y15_v, p_pool_v)) if (y15_v.sum() > 0 and y15_v.sum() < len(y15_v)) else np.nan
-            ap_020 = float(average_precision_score(y20_v, p_pool_v)) if y20_v.sum() > 0 else np.nan
-            auc_020 = float(roc_auc_score(y20_v, p_pool_v)) if (y20_v.sum() > 0 and y20_v.sum() < len(y20_v)) else np.nan
-            ap_mcd = float(average_precision_score(mcd_v, p_pool_v)) if mcd_v.sum() > 0 else np.nan
-            mod_rows.append({
-                "biome": rkey, "slug": slug, "n_valid_ep_cells": int(v_mask.sum()),
-                "s2_pos_015": int(y15_v.sum()), "s2_pos_020": int(y20_v.sum()), "mcd_pos": int(mcd_v.sum()),
-                "model": mname, "ap_s2_015": ap_015, "roc_s2_015": auc_015,
-                "ap_s2_020": ap_020, "roc_s2_020": auc_020, "ap_mcd": ap_mcd,
-            })
-            print(f"  [B5 MODEL {slug}] {mname:16s} AP_S2(0.15)={ap_015:.4f} ROC_S2={auc_015:.4f} AP_S2(0.20)={ap_020:.4f} AP_MCD={ap_mcd:.4f}", flush=True)
-
-        # Paired cell-level bootstrap (B=10,000, m=8 Holm per biome) on pure Sentinel-2 s2_burned_015
-        b_list = []
-        for ma, mb in CONTRASTS_8:
-            bt = _paired_cell_bootstrap(y15_v, ep_probs[ma], ep_probs[mb], n_boot=10000, seed=42)
-            b_list.append({
-                "biome": rkey, "slug": slug, "target": "s2_burned_015",
-                "model_a": ma, "model_b": mb, **bt,
-            })
-        dfb = pd.DataFrame(b_list)
-        dfb["p_holm_ap"] = holm_bonferroni(dfb["p_ap"].to_numpy())
-        boot_rows.append(dfb)
-
-        # Incremental save
-        pd.DataFrame(agr_rows).to_csv(tables_dir / "bulletproof_b5_sentinel2_agreement.csv", index=False)
-        pd.DataFrame(mod_rows).to_csv(tables_dir / "bulletproof_b5_sentinel2_models.csv", index=False)
-        pd.concat(boot_rows, ignore_index=True).to_csv(tables_dir / "bulletproof_b5_sentinel2_bootstrap.csv", index=False)
-
-    print(f"\nAUDIT_B5_SENTINEL2_COMPLETE in {(time.perf_counter() - t0)/60.0:.2f} min", flush=True)
+    print(f"\nAUDIT_B5_V13_COMPLETE in {(time.perf_counter() - t0)/60.0:.2f} min", flush=True)
 
 
 if __name__ == "__main__":

@@ -418,3 +418,71 @@ def test_mcd64a1_pixel_joint_qa_unc_aggregation() -> None:
     assert st1["unc_le_2d"] == 1
     assert st1["unc_le_3d"] == 1
     assert st1["unc_gt_5d"] == 1
+
+
+def test_calendar_stratum_bootstrap_no_calendar_compression() -> None:
+    from wildfire_gnn.metrics import paired_calendar_stratum_bootstrap
+
+    rng = np.random.default_rng(42)
+    n_days, n_nodes = 80, 20
+    dates = pd.date_range("2025-01-01", periods=n_days, freq="D")
+    y = np.zeros((n_days, n_nodes), dtype=np.uint8)
+    # Two isolated active bursts separated by 35 quiet days (days 5..9 and days 45..49)
+    mask = np.zeros(n_days, dtype=bool)
+    mask[5:10] = True
+    mask[45:50] = True
+    y[5:10, :3] = 1
+    y[45:50, :3] = 1
+    # Model A ranks positives cleanly above negatives; Model B elevates false positives on burst 1.
+    pa = np.clip(0.05 + 0.05 * rng.random((n_days, n_nodes)), 0.0, 1.0)
+    pb = np.clip(0.05 + 0.05 * rng.random((n_days, n_nodes)), 0.0, 1.0)
+    pa[5:10, :3] = 0.90
+    pb[5:10, :3] = 0.25
+    pb[5:10, 3:12] = 0.65
+    pa[45:50, :3] = 0.40
+    pb[45:50, :3] = 0.85
+    pa[45:50, 3:8] = 0.55
+
+    # Full-calendar all-True mask sanity check
+    res_full = paired_calendar_stratum_bootstrap(
+        y, pa, pb, dates, np.ones(n_days, dtype=bool), k=5, n_boot=500, block_days=7, seed=7
+    )
+    assert res_full["n_stratum_days"] == float(n_days)
+    assert res_full["stratum_positives"] == float(y.sum())
+    assert 0.0 <= res_full["p_value_ap"] <= 1.0
+
+    # Sparse stratum filtered inside full calendar blocks (must retain calendar spacing & discard empty draws)
+    res_s = paired_calendar_stratum_bootstrap(
+        y, pa, pb, dates, mask, k=5, n_boot=1000, block_days=7, seed=7
+    )
+    assert res_s["n_stratum_days"] == 10.0
+    assert res_s["stratum_positives"] == 30.0
+    assert 0.0 < res_s["n_valid_boot"] <= 1000.0
+    assert res_s["delta_ap"] > 0.0
+    assert np.isfinite(res_s["delta_ap_ci_low"]) and np.isfinite(res_s["delta_ap_ci_high"])
+    assert 0.0 <= res_s["p_value_ap"] <= 1.0
+
+
+def test_spatial_block_bootstrap_clusters_grid_blocks() -> None:
+    from wildfire_gnn.metrics import paired_spatial_block_bootstrap
+
+    # Verify exact 5x5 macro-block tiling on the 25x25 grid (25 blocks of 25 cells each)
+    cids = np.arange(625)
+    bids = ((cids // 25) // 5) * 5 + ((cids % 25) // 5)
+    assert len(np.unique(bids)) == 25
+    assert np.all(np.bincount(bids) == 25)
+
+    # Tile across 3 repeated episodes to mimic pooled B5 evaluation
+    rng = np.random.default_rng(99)
+    n_ep = 3
+    block_ids = np.tile(bids, n_ep)
+    y = (rng.random(625 * n_ep) < 0.35).astype(np.uint8)
+    pa = np.clip(0.55 * y + 0.25 * rng.random(len(y)), 0.0, 1.0)
+    pb = np.clip(0.20 * y + 0.35 * rng.random(len(y)), 0.0, 1.0)
+
+    res = paired_spatial_block_bootstrap(y, pa, pb, block_ids, n_boot=1000, seed=42)
+    assert res["n_blocks"] == 25.0
+    assert res["n_valid_boot"] == 1000.0
+    assert res["delta_ap"] > 0.0
+    assert res["ci95_low"] <= res["delta_ap"] <= res["ci95_high"]
+    assert 0.0 <= res["p_ap"] <= 1.0

@@ -55,7 +55,10 @@ from wildfire_gnn.fwi import (  # noqa: E402
     compute_fwi_grid,
     predict_burn_persistence,
 )
-from wildfire_gnn.metrics import compute_fold_metrics  # noqa: E402
+from wildfire_gnn.metrics import (  # noqa: E402
+    compute_fold_metrics,
+    paired_calendar_stratum_bootstrap,
+)
 from wildfire_gnn.region2_ingest import (  # noqa: E402
     _download_with_retry,
     _fetch_nasa_power_grid,
@@ -942,19 +945,41 @@ def _bootstrap_8_contrasts(
     seed_preds: dict[str, list[np.ndarray]],
     n_boot: int,
     meta: dict[str, Any],
+    stratum_mask: np.ndarray | None = None,
 ) -> pd.DataFrame:
-    """Compute paired B=10,000 circular-block bootstrap + seed stats + local m=8 Holm."""
+    """Compute paired B=10,000 circular-block bootstrap + seed stats + local m=8 Holm.
+
+    When ``stratum_mask`` is provided, circular moving blocks of 7 and 14 days are
+    drawn from the FULL calendar (``y_eval``, ``d_eval``) and ``stratum_mask`` is
+    applied inside each resampled replicate (preventing calendar compression).
+    """
     rows = []
+    smask = None if stratum_mask is None else np.asarray(stratum_mask, dtype=bool).ravel()
+    bmode = "calendar_block_global" if smask is None else "calendar_block_stratum"
     for ma, mb in CONTRASTS_8:
-        b7 = _paired_block_bootstrap_fast(y_eval, ens_preds[ma], ens_preds[mb], d_eval, 10, n_boot, 7, 42)
-        b14 = _paired_block_bootstrap_fast(y_eval, ens_preds[ma], ens_preds[mb], d_eval, 10, n_boot, 14, 42)
-        aps_a = [float(average_precision_score(y_eval.ravel(), p.ravel())) for p in seed_preds[ma]]
-        aps_b = [float(average_precision_score(y_eval.ravel(), p.ravel())) for p in seed_preds[mb]]
+        if smask is None:
+            b7 = _paired_block_bootstrap_fast(y_eval, ens_preds[ma], ens_preds[mb], d_eval, 10, n_boot, 7, 42)
+            b14 = _paired_block_bootstrap_fast(y_eval, ens_preds[ma], ens_preds[mb], d_eval, 10, n_boot, 14, 42)
+            aps_a = [float(average_precision_score(y_eval.ravel(), p.ravel())) for p in seed_preds[ma]]
+            aps_b = [float(average_precision_score(y_eval.ravel(), p.ravel())) for p in seed_preds[mb]]
+            nv7, nv14 = int(n_boot), int(n_boot)
+        else:
+            b7 = paired_calendar_stratum_bootstrap(
+                y_eval, ens_preds[ma], ens_preds[mb], d_eval, smask, k=10, n_boot=n_boot, block_days=7, seed=42
+            )
+            b14 = paired_calendar_stratum_bootstrap(
+                y_eval, ens_preds[ma], ens_preds[mb], d_eval, smask, k=10, n_boot=n_boot, block_days=14, seed=42
+            )
+            y_s_flat = y_eval[smask].ravel()
+            aps_a = [float(average_precision_score(y_s_flat, p[smask].ravel())) for p in seed_preds[ma]]
+            aps_b = [float(average_precision_score(y_s_flat, p[smask].ravel())) for p in seed_preds[mb]]
+            nv7, nv14 = int(b7["n_valid_boot"]), int(b14["n_valid_boot"])
         rows.append({
-            **meta, "model_a": ma, "model_b": mb,
+            **meta, "bootstrap_mode": bmode, "model_a": ma, "model_b": mb,
             "ap_a": b7["ap_a"], "ap_b": b7["ap_b"], "delta_ap": b7["delta_ap"],
             "ci95_low_7d": b7["delta_ap_ci_low"], "ci95_high_7d": b7["delta_ap_ci_high"],
             "p_ap_7d": b7["p_value_ap"], "p_ap_14d": b14["p_value_ap"],
+            "n_valid_boot_7d": nv7, "n_valid_boot_14d": nv14,
             "delta_p10": b7["delta_p_at_10"], "p_p10_7d": b7["p_value_p_at_10"],
             **_seed_paired_stats(aps_a, aps_b),
         })
@@ -1075,10 +1100,28 @@ def run_audit_b4(cfg: dict[str, Any], device: torch.device, tables_dir: Path, n_
         )
         boot_dfs.append(dfb)
 
-        # high_ge30 2025 stratum + full B=10,000 paired bootstrap inference!
+        # high_ge30 2025 stratum + full-calendar circular block bootstrap (no calendar compression!)
         idx_own = firms_names.index("firms_active_t")
         fc = (X_firms[ev_days, :, idx_own] > 0).sum(axis=1)
         hmask = fc >= 30
+
+        # Cache per-biome 2025 predictions + hmask + y_ev so downstream audits need zero retraining
+        b4_cache_dir = raw_dir / "b4_preds_cache"
+        b4_cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_payload: dict[str, Any] = {
+            "d_ev_ns": d_ev.asi8,
+            "y_ev": y_ev.astype(np.uint8),
+            "hmask": hmask.astype(np.uint8),
+            "persistence_7d": p_per.astype(np.float32),
+            "fwi_raw": p_fwi.astype(np.float32),
+            "heuristic_firms": p_heur.astype(np.float32),
+        }
+        for mname, parr in ens_preds.items():
+            cache_payload[f"ens_{mname}"] = parr.astype(np.float32)
+        for mname, slist in seed_preds.items():
+            cache_payload[f"seed_{mname}"] = np.stack(slist, axis=0).astype(np.float32)
+        np.savez_compressed(b4_cache_dir / f"b4_2025_{slug}.npz", **cache_payload)
+
         if int(hmask.sum()) >= 5 and int(y_ev[hmask].sum()) > 0:
             for mname, parr in [("persistence_7d", p_per), *ens_preds.items()]:
                 hm = compute_fold_metrics(y_ev[hmask], parr[hmask], d_ev[hmask], n_nodes=625, top_k=(10,))
@@ -1086,14 +1129,17 @@ def run_audit_b4(cfg: dict[str, Any], device: torch.device, tables_dir: Path, n_
                     "biome": rkey, "slug": slug, "n_days": int(hmask.sum()), "positives": int(y_ev[hmask].sum()),
                     "model": mname, "ap_ensemble": float(hm["ap"]), "hits_at_10": int(hm["hits_at_10"]),
                 })
-            ens_h = {k: v[hmask] for k, v in ens_preds.items()}
-            seed_h = {k: [p[hmask] for p in v] for k, v in seed_preds.items()}
             df_hb = _bootstrap_8_contrasts(
-                y_ev[hmask], d_ev[hmask], ens_h, seed_h, n_boot,
+                y_ev, d_ev, ens_preds, seed_preds, n_boot,
                 {"biome": rkey, "slug": slug, "window": "oot_2025_high_ge30", "n_days": int(hmask.sum()), "positives": int(y_ev[hmask].sum())},
+                stratum_mask=hmask,
             )
             h30_boot_dfs.append(df_hb)
-            print(f"  [B4 OOT-2025 high_ge30 {slug}] days={int(hmask.sum())} pos={int(y_ev[hmask].sum())} (bootstrapped)", flush=True)
+            print(
+                f"  [B4 OOT-2025 high_ge30 {slug}] days={int(hmask.sum())} pos={int(y_ev[hmask].sum())} "
+                f"valid_boot_7d={int(df_hb['n_valid_boot_7d'].min())} valid_boot_14d={int(df_hb['n_valid_boot_14d'].min())}",
+                flush=True,
+            )
 
         # QA-harmonized 2025 target audit (pixel-level joint QA+unc, schema_version=2)
         qa25_cache = raw_dir / f"{slug}_qa_cache" / f"mcd64a1_qa_{slug}_2025.npz"

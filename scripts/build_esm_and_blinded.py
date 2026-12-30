@@ -437,20 +437,20 @@ def build_esm1() -> None:
         )
     lines += [r"\bottomrule\end{tabular}}\caption{Audit B4: Exploratory frozen 2025 out-of-time holdout across R2--R5 (365 days/biome; $912{,}500$ new cell-days; 5 shared seeds; $B=10{,}000$ whole-day circular block bootstrap), showing pivoted model metrics (top) and both per-biome ($m=8$) and global cross-biome ($m=32$) Holm--Bonferroni corrections (bottom).}\end{table}"]
 
-    # Table S23: B4 high_ge30 2025 Stratum + Full B=10,000 Bootstrap
+    # Table S23: B4 high_ge30 2025 Stratum + Full-Calendar B=10,000 Bootstrap
     b4h = pd.read_csv(TABLES / "bulletproof_b4_oot2025_high30.csv")
     b4hb = pd.read_csv(TABLES / "bulletproof_b4_oot2025_high30_bootstrap.csv")
     lines += [
         r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
-        r"\begin{tabular}{@{}lclcc|llccccc@{}}\toprule",
-        r"Biome (d/pos) & Model & AP & Hits & & Biome & Contrast & $\Delta$AP & 95\% CI (7d) & $p_{\mathrm{Holm8}}$ & $p_{\mathrm{Holm32}}$ (7d/14d) & $p_{\mathrm{P10}}$ \\ \midrule",
+        r"\begin{tabular}{@{}lclcc|llcccccc@{}}\toprule",
+        r"Biome (d/pos) & Model & AP & Hits & & Biome & Contrast & $\Delta$AP & 95\% CI (7d) & $p_{\mathrm{Holm8}}$ & $p_{\mathrm{Holm32}}$ (7d/14d) & Valid (7d/14d) & $p_{\mathrm{P10}}$ \\ \midrule",
     ]
     b4h_r = b4h.reset_index(drop=True)
     b4hb_r = b4hb.reset_index(drop=True)
     n_rows = max(len(b4h_r), len(b4hb_r))
     for i in range(n_rows):
         left = " &  &  &  & "
-        right = " &  &  &  &  &  & "
+        right = " &  &  &  &  &  &  & "
         if i < len(b4h_r):
             r = b4h_r.iloc[i]
             left = f"{_esc(r['slug'])} ({int(r['n_days'])}/{int(r['positives'])}) & {_esc(r['model'])} & {r['ap_ensemble']:.4f} & {int(r['hits_at_10'])} & "
@@ -459,10 +459,11 @@ def build_esm1() -> None:
             right = (
                 f"{_esc(r['slug'])} & {_esc(r['model_a'])} vs.\\ {_esc(r['model_b'])} & {r['delta_ap']:+.4f} & "
                 f"[{r['ci95_low_7d']:+.3f},{r['ci95_high_7d']:+.3f}] & {r['p_holm_ap_7d']:.4f} & "
-                f"{r['p_holm_global32_ap_7d']:.4f}/{r['p_holm_global32_ap_14d']:.4f} & {r['p_p10_7d']:.4f}"
+                f"{r['p_holm_global32_ap_7d']:.4f}/{r['p_holm_global32_ap_14d']:.4f} & "
+                f"{int(r['n_valid_boot_7d'])}/{int(r['n_valid_boot_14d'])} & {r['p_p10_7d']:.4f}"
             )
         lines.append(f"{left} & {right} \\\\")
-    lines += [r"\bottomrule\end{tabular}}\caption{Audit B4 \texttt{high\_ge30} stratum ($\ge 30$ active FIRMS cells on day $t$) in the frozen 2025 holdout across R2--R5 with full $B=10{,}000$ paired bootstrap, 95\% CIs, local ($m=8$), and global ($m=32$) Holm--Bonferroni corrections.}\end{table}"]
+    lines += [r"\bottomrule\end{tabular}}\caption{Audit B4 \texttt{high\_ge30} stratum ($\ge 30$ active FIRMS cells on day $t$) in the exploratory frozen 2025 holdout across R2--R5 using \textbf{full-calendar circular block bootstrapping} ($B=10{,}000$; 7d and 14d contiguous calendar blocks with stratum masking applied inside each block to prevent calendar compression). Valid replicates reflect draws containing $\ge1$ stratum positive; note small sample sizes in R3 (41~days, 56~positives) and R4 (50~days, 14~positives).}\end{table}"]
 
     # Table S24: B4 2025 QA v2 Pixel Audit & QA-Harmonized Evaluation (R2-R5 + R2/R4 QA-TrEv)
     qa25_a = pd.read_csv(TABLES / "bulletproof_b4_oot2025_qa_audit.csv")
@@ -490,46 +491,53 @@ def build_esm1() -> None:
         )
     lines += [r"\bottomrule\end{tabular}}\caption{Audit B4 QA harmonization: 2025 pixel-level joint MCD64A1 \texttt{QA} bits 0--3 and uncertainty audit across R2--R5 (top) and paired $B=10{,}000$ bootstrap for QA-evaluated 2025 targets (\texttt{qa\_eval\_only}, $m_{\mathrm{glob}}=32$) and end-to-end QA-retrained R2/R4 pipelines (\texttt{qa\_train\_and\_eval}, $m_{\mathrm{glob}}=16$; bottom).}\end{table}"]
 
-    # Table S25 + Fig. S3: B5 Independent Sentinel-2 L2A dNBR Optical Validation
+    # Table S25 + Fig. S3: B5 v1.3.0 External Optical Evaluation (Ex-Ante VIIRS + Dual SCL + 5x5 Spatial Blocks)
     b5_a = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_agreement.csv")
     b5_m = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_refined_models.csv")
     b5_b = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_refined_bootstrap.csv")
     lines += [
         r"\begin{table}[H]\centering\scriptsize\resizebox{\textwidth}{!}{%",
-        r"\begin{tabular}{@{}llcccccccc@{}}\toprule",
-        r"Biome & Episode & Valid & MCD & $\mathrm{S2}_{0.15}$ & $\mathrm{F1}_{0.15}$ & AUC($\mathrm{p95}$) & Med.\ Burned & Med.\ Unburned & MW $p$ \\ \midrule",
+        r"\begin{tabular}{@{}lllccccccccccc@{}}\toprule",
+        r"Biome & SCL & Episode & VIIRS & Valid & MCD & $\mathrm{S2}_{0.15}$ & $\mathrm{S2}_{0.35}$ & $\mathrm{F1}_{0.35}$ & AUC($\mathrm{p95}$) & Med.\ B & Med.\ U & MW $p$ \\ \midrule",
     ]
     for _, r in b5_a.iterrows():
+        scl_lbl = r"\{4,5\}" if r["scl_mode"] == "scl45" else r"\{4,5,7\}"
         lines.append(
-            f"{_esc(r['slug'])} & {_esc(r['episode'])} & {int(r['n_valid_cells'])} & {int(r['mcd_burned_cells'])} & "
-            f"{int(r['s2_burned_015'])} & {r['f1_015']:.3f} & {r['roc_auc_dnbr_p95_vs_mcd']:.3f} & "
-            f"{r['median_dnbr_p95_burned']:.3f} & {r['median_dnbr_p95_unburned']:.3f} & {r['mannwhitney_p']:.2e} \\\\"
+            f"{_esc(r['slug'])} & {scl_lbl} & {_esc(r['episode'])} & {int(r['viirs_detections']):,} & {int(r['n_valid_cells'])} & "
+            f"{int(r['mcd_burned_cells'])} & {int(r['s2_burned_015'])} & {int(r['s2_burned_p95_035'])} & {r['f1_035']:.3f} & "
+            f"{r['roc_auc_dnbr_p95_vs_mcd']:.3f} & {r['median_dnbr_p95_burned']:.3f} & {r['median_dnbr_p95_unburned']:.3f} & {r['mannwhitney_p']:.2e} \\\\"
         )
     lines += [r"\bottomrule\end{tabular}}\\[0.5em]\resizebox{\textwidth}{!}{%",
-              r"\begin{tabular}{@{}lllccccc|llc@{}}\toprule",
-              r"Biome & Subset & Model & $\rho$ & $\mathrm{AP}_{0.35}$ & $\mathrm{ROC}_{0.35}$ & $\mathrm{AP}_{0.40}$ & $\mathrm{AP}_{\mathrm{MCD}}$ & Target & Contrast & $\Delta$AP ($p_{\mathrm{Holm}}$) \\ \midrule"]
-    b5_b_sub = b5_b[(b5_b["slug"] == "corrientes") & (b5_b["target"] == "s2_p95_ge_035")].reset_index(drop=True)
-    b5_b_r4 = b5_b[(b5_b["slug"] == "delta_parana") & (b5_b["subset"] == "EP_2022_08") & (b5_b["target"] == "s2_p95_ge_040")].reset_index(drop=True)
-    b5_b_show = pd.concat([b5_b_sub, b5_b_r4], ignore_index=True)
-    n_rows = max(len(b5_m), len(b5_b_show))
+              r"\begin{tabular}{@{}lllccccc|llcc@{}}\toprule",
+              r"Biome & Subset & Model & $\rho$ & $\mathrm{AP}_{0.35}$ & $\mathrm{ROC}_{0.35}$ & $\mathrm{AP}_{0.40}$ & $\mathrm{AP}_{\mathrm{MCD}}$ & Target & Contrast & $\Delta$AP [95\% CI] & $p_{\mathrm{Holm}}$ \\ \midrule"]
+    b5_m_show = b5_m[(b5_m["scl_mode"] == "scl45") & (b5_m["subset"].isin(["POOLED_3EP", "EP_2022_08", "EP_2023_01"]))].reset_index(drop=True)
+    b5_b_r2 = b5_b[(b5_b["scl_mode"] == "scl45") & (b5_b["slug"] == "corrientes") & (b5_b["subset"] == "POOLED_3EP") & (b5_b["target"] == "s2_p95_ge_035")]
+    b5_b_r4a = b5_b[(b5_b["scl_mode"] == "scl45") & (b5_b["slug"] == "delta_parana") & (b5_b["subset"] == "EP_2022_08") & (b5_b["target"] == "s2_p95_ge_040")]
+    b5_b_r4b = b5_b[(b5_b["scl_mode"] == "scl45") & (b5_b["slug"] == "delta_parana") & (b5_b["subset"] == "EP_2023_01") & (b5_b["target"] == "s2_p95_ge_040")]
+    b5_b_show = pd.concat([b5_b_r2, b5_b_r4a, b5_b_r4b], ignore_index=True)
+    n_rows = max(len(b5_m_show), len(b5_b_show))
     for i in range(n_rows):
         left = " &  &  &  &  &  &  & "
-        right = " &  & "
-        if i < len(b5_m):
-            r = b5_m.iloc[i]
+        right = " &  &  & "
+        if i < len(b5_m_show):
+            r = b5_m_show.iloc[i]
             left = (
                 f"{_esc(r['slug'])} & {_esc(r['subset'])} & {_esc(r['model'])} & {r['spearman_dnbr_p95']:.3f} & "
                 f"{r['ap_s2_p95_ge_035']:.4f} & {r['roc_s2_p95_ge_035']:.4f} & {r['ap_s2_p95_ge_040']:.4f} & {r['ap_mcd_ep']:.4f}"
             )
         if i < len(b5_b_show):
             r = b5_b_show.iloc[i]
-            right = f"{_esc(r['slug'])}:{_esc(r['target'].replace('s2_p95_ge_',''))} & {_esc(r['model_a'])} vs.\\ {_esc(r['model_b'])} & {r['delta_ap']:+.4f} ({r['p_holm_ap']:.4f})"
+            tgt_s = f"{_esc(r['slug'][:2].upper())}:{_esc(r['subset'].replace('POOLED_3EP','P3').replace('EP_',''))}:{_esc(r['target'].replace('s2_p95_ge_',''))}"
+            right = (
+                f"{tgt_s} & {_esc(r['model_a'])} vs.\\ {_esc(r['model_b'])} & "
+                f"{r['delta_ap']:+.4f} [{r['ci95_low']:+.3f},{r['ci95_high']:+.3f}] & {r['p_holm_ap']:.4f}"
+            )
         lines.append(f"{left} & {right} \\\\")
     lines += [
-        r"\bottomrule\end{tabular}}\caption{Audit B5: Independent optical validation using Sentinel-2 L2A $\mathrm{dNBR}$ (100\% MODIS-free in both inputs and targets). Top: MCD64A1 vs.\ Sentinel-2 $\mathrm{dNBR}_{\mathrm{p95}}$ separation across top-3 peak-burn months (2022--2024; R4 \texttt{2022-01}/\texttt{2022-09} show seasonal crop/hydrology confounding). Bottom: 5-seed VIIRS-only cumulative episode predictions evaluated against pure Sentinel-2 $\mathrm{dNBR}_{\mathrm{p95}}\ge 0.35/0.40$ labels (paired $B=10{,}000$ cell bootstrap, $m=8$ Holm).}\end{table}",
+        r"\bottomrule\end{tabular}}\caption{Audit B5 (v1.3.0): External optical evaluation using Sentinel-2 L2A $\mathrm{dNBR}_{\mathrm{p95}}$ across \textbf{ex-ante VIIRS-selected} top-3 months (2022--2024; zero MCD64A1 selection bias). Top: Dual Scene Classification Layer comparison (\texttt{SCL}~$\{4,5\}$ strict vs.\ $\{4,5,7\}$ including unclassified/low-probability cloud) against MCD64A1. Bottom: 5-seed VIIRS-only models (trained on MCD64A1) evaluated externally against uncalibrated Sentinel-2 $\mathrm{dNBR}_{\mathrm{p95}}\ge 0.35/0.40$ under strict \texttt{SCL}~$\{4,5\}$, using \textbf{$5\times 5$ spatial macro-block cluster bootstrap} ($25$ blocks shared across pooled episodes; $B=10{,}000$; $m=8$ Holm). Sensitivity check: \texttt{SCL}~$\{4,5,7\}$ matches within $|\Delta\mathrm{AP}|\le 0.0026$ (R2) and $\le 0.0075$ (R4).}\end{table}",
         r"\begin{figure}[H]\centering",
         r"\includegraphics[width=\textwidth]{../results/figures/q1/figS3_sentinel2_dnbr_validation.pdf}",
-        r"\caption{Audit B5: Independent Sentinel-2 L2A $\mathrm{dNBR}$ optical validation across R2 Corrientes and R4 Delta del Paran\'a. (a) Cell median $\mathrm{dNBR}_{\mathrm{p95}}$ burned vs.\ unburned separation and ROC-AUC against MCD64A1. (b) Episode-level AP of strictly VIIRS-only (zero-MODIS) models evaluated directly against pure Sentinel-2 labels ($\mathrm{dNBR}_{\mathrm{p95}}\ge 0.35$ and $\ge 0.40$)}\end{figure}",
+        r"\caption{Audit B5: External Sentinel-2 L2A $\mathrm{dNBR}_{\mathrm{p95}}$ evaluation across ex-ante VIIRS-selected episodes in R2 Corrientes and R4 Delta del Paran\'a. (a) Cell median $\mathrm{dNBR}_{\mathrm{p95}}$ burned vs.\ unburned separation (\texttt{SCL}~$\{4,5\}$) with ROC-AUC shown for both \texttt{SCL}~$\{4,5\}/\{4,5,7\}$. (b) Episode-level AP of VIIRS-only models (trained on MCD64A1) evaluated externally against Sentinel-2 $\mathrm{dNBR}_{\mathrm{p95}}$ targets ($\ge 0.35$ and $\ge 0.40$) under strict \texttt{SCL}~$\{4,5\}$ with $5\times 5$ spatial-block cluster bootstrap annotations}\end{figure}",
     ]
 
     lines.append(r"\end{document}")

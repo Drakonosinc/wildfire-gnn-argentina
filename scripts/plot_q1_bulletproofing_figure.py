@@ -203,7 +203,7 @@ def main() -> None:
     ax_d.set_xticklabels(prev_lbls, fontsize=7.6)
     ax_d.set_ylabel("Frozen 2025 Holdout AP (365 d/biome)")
     ax_d.set_ylim(0, 0.215)
-    ax_d.set_title("(d) Frozen 2025 Out-of-Time Holdout, R2–R5 (B4)")
+    ax_d.set_title("(d) Exploratory 2025 Out-of-Time Holdout, R2–R5 (B4)")
     ax_d.grid(axis="y", linestyle="--", alpha=0.3)
     ax_d.legend(handles=handles_c, frameon=False, ncol=2, loc="upper right", fontsize=7.0)
 
@@ -215,29 +215,33 @@ def main() -> None:
 
 
 def plot_figS3_sentinel2() -> None:
-    """Arial TrueType vector figure (Fig. S3) summarizing Audit B5 Sentinel-2 L2A dNBR validation."""
+    """Arial TrueType vector figure (Fig. S3) summarizing Audit B5 v1.3.0 Sentinel-2 L2A dNBR external eval."""
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     agr = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_agreement.csv")
     mod = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_refined_models.csv")
+    boot = pd.read_csv(TABLES / "bulletproof_b5_sentinel2_refined_bootstrap.csv")
 
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(11.8, 4.75))
+    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(12.2, 4.9))
 
-    # Panel (a): MCD64A1 vs. Sentinel-2 dNBR_p95 burned vs. unburned medians + ROC-AUC annotations
+    # Panel (a): MCD64A1 vs. Sentinel-2 dNBR_p95 burned vs. unburned medians (strict SCL {4,5}) + dual-SCL AUC
     ep_specs = [
         ("corrientes", "2022-01", "R2\n2022-01"),
         ("corrientes", "2022-02", "R2\n2022-02"),
         ("corrientes", "2023-02", "R2\n2023-02"),
         ("corrientes", "POOLED_3EP", "R2\nPooled"),
         ("delta_parana", "2022-08", "R4\n2022-08"),
-        ("delta_parana", "2022-01", "R4\n2022-01*"),
+        ("delta_parana", "2023-01", "R4\n2023-01"),
         ("delta_parana", "2022-09", "R4\n2022-09*"),
+        ("delta_parana", "POOLED_3EP", "R4\nPooled"),
     ]
-    med_b, med_u, aucs, lbls = [], [], [], []
+    med_b, med_u, auc45, auc457, lbls = [], [], [], [], []
     for sl, ep, lb in ep_specs:
-        r = agr[(agr["slug"] == sl) & (agr["episode"] == ep)].iloc[0]
-        med_b.append(float(r["median_dnbr_p95_burned"]))
-        med_u.append(float(r["median_dnbr_p95_unburned"]))
-        aucs.append(float(r["roc_auc_dnbr_p95_vs_mcd"]))
+        r45 = agr[(agr["slug"] == sl) & (agr["scl_mode"] == "scl45") & (agr["episode"] == ep)].iloc[0]
+        r457 = agr[(agr["slug"] == sl) & (agr["scl_mode"] == "scl457") & (agr["episode"] == ep)].iloc[0]
+        med_b.append(float(r45["median_dnbr_p95_burned"]))
+        med_u.append(float(r45["median_dnbr_p95_unburned"]))
+        auc45.append(float(r45["roc_auc_dnbr_p95_vs_mcd"]))
+        auc457.append(float(r457["roc_auc_dnbr_p95_vs_mcd"]))
         lbls.append(lb)
 
     x_a = np.arange(len(ep_specs))
@@ -245,23 +249,41 @@ def plot_figS3_sentinel2() -> None:
     ax_a.bar(x_a - w_a / 2, med_b, w_a, color=COL_LGB, edgecolor="white", linewidth=0.45, label="MCD64A1 burned")
     ax_a.bar(x_a + w_a / 2, med_u, w_a, color="#90A4AE", edgecolor="white", linewidth=0.45, label="MCD64A1 unburned")
     ax_a.axvline(3.5, color="#B0BEC5", linestyle=":", linewidth=1.1)
-    for i, (mb, mu, au) in enumerate(zip(med_b, med_u, aucs)):
-        top = max(mb, mu) + 0.018
-        ax_a.text(i, top, f"AUC\n{au:.2f}", ha="center", va="bottom", fontsize=7.0, color="#263238", fontweight="bold" if au >= 0.70 else "normal")
+    for i, (mb, mu, a45, a457) in enumerate(zip(med_b, med_u, auc45, auc457)):
+        top = max(mb, mu) + 0.015
+        ax_a.text(
+            i, top, f"AUC\n{a45:.2f}/{a457:.2f}", ha="center", va="bottom",
+            fontsize=6.3, color="#263238", fontweight="bold" if a45 >= 0.70 else "normal",
+        )
     ax_a.set_xticks(x_a)
-    ax_a.set_xticklabels(lbls, fontsize=7.6)
+    ax_a.set_xticklabels(lbls, fontsize=7.4)
     ax_a.set_ylabel("Cell Median dNBR (95th percentile)")
-    ax_a.set_ylim(0, 0.72)
-    ax_a.set_title("(a) MCD64A1 vs. Sentinel-2 L2A dNBR Separation")
+    ax_a.set_ylim(0, 0.74)
+    ax_a.set_title("(a) Ex-Ante VIIRS Episodes: dNBR Separation (SCL {4,5}/{4,5,7})")
     ax_a.grid(axis="y", linestyle="--", alpha=0.3)
-    ax_a.legend(frameon=False, loc="upper right", fontsize=7.5)
+    ax_a.legend(frameon=False, loc="upper right", fontsize=7.4)
     ax_a.text(
-        0.98, 0.78, "*Seasonal crop/hydrology\n  shift (confounded dNBR)",
-        transform=ax_a.transAxes, ha="right", va="top", fontsize=7.0, color="#455A64",
+        0.98, 0.78, "AUC shown as SCL{4,5} / {4,5,7}\n*Spring crop/hydrology shift\n (confounded raw dNBR)",
+        transform=ax_a.transAxes, ha="right", va="top", fontsize=6.8, color="#455A64",
         bbox={"boxstyle": "round,pad=0.25", "facecolor": "#F4F6F7", "edgecolor": "#CFD8DC", "lw": 0.6},
     )
 
-    # Panel (b): 100% MODIS-free VIIRS-only model AP against pure Sentinel-2 dNBR_p95 labels
+    # Panel (b): VIIRS-only external eval (trained on MCD64A1) against Sentinel-2 dNBR_p95 (strict SCL {4,5})
+    mod45 = mod[mod["scl_mode"] == "scl45"]
+    boot45 = boot[boot["scl_mode"] == "scl45"]
+    p_gc_35 = float(
+        boot45[(boot45["slug"] == "corrientes") & (boot45["subset"] == "POOLED_3EP") & (boot45["target"] == "s2_p95_ge_035")
+               & (boot45["model_a"] == "gatv2_full_hist") & (boot45["model_b"] == "cnn_3x3_hist")]["p_holm_ap"].iloc[0]
+    )
+    p_gc_40 = float(
+        boot45[(boot45["slug"] == "corrientes") & (boot45["subset"] == "POOLED_3EP") & (boot45["target"] == "s2_p95_ge_040")
+               & (boot45["model_a"] == "gatv2_full_hist") & (boot45["model_b"] == "cnn_3x3_hist")]["p_holm_ap"].iloc[0]
+    )
+    p_gl_35 = float(
+        boot45[(boot45["slug"] == "corrientes") & (boot45["subset"] == "POOLED_3EP") & (boot45["target"] == "s2_p95_ge_035")
+               & (boot45["model_a"] == "gatv2_full_hist") & (boot45["model_b"] == "lightgbm_hist")]["p_holm_ap"].iloc[0]
+    )
+
     sub_specs = [
         ("corrientes", "POOLED_3EP", "ap_s2_p95_ge_035", "R2 Pooled\ndNBR ≥ 0.35"),
         ("corrientes", "POOLED_3EP", "ap_s2_p95_ge_040", "R2 Pooled\ndNBR ≥ 0.40"),
@@ -276,21 +298,18 @@ def plot_figS3_sentinel2() -> None:
     x_b = np.arange(len(sub_specs))
     w_b = 0.095
     for idx_m, (mp, col, _) in enumerate(m_pairs):
-        v_d = [float(mod[(mod["slug"] == sl) & (mod["subset"] == sb) & (mod["model"] == f"{mp}_dayt")][col_k].iloc[0]) for sl, sb, col_k, _ in sub_specs]
-        v_h = [float(mod[(mod["slug"] == sl) & (mod["subset"] == sb) & (mod["model"] == f"{mp}_hist")][col_k].iloc[0]) for sl, sb, col_k, _ in sub_specs]
+        v_d = [float(mod45[(mod45["slug"] == sl) & (mod45["subset"] == sb) & (mod45["model"] == f"{mp}_dayt")][col_k].iloc[0]) for sl, sb, col_k, _ in sub_specs]
+        v_h = [float(mod45[(mod45["slug"] == sl) & (mod45["subset"] == sb) & (mod45["model"] == f"{mp}_hist")][col_k].iloc[0]) for sl, sb, col_k, _ in sub_specs]
         off_d = (idx_m * 2 - 3.5) * w_b
         off_h = (idx_m * 2 + 1 - 3.5) * w_b
         ax_b.bar(x_b + off_d, v_d, w_b, color=col, alpha=0.45, edgecolor="white", linewidth=0.35)
         ax_b.bar(x_b + off_h, v_h, w_b, color=col, alpha=1.0, edgecolor="white", linewidth=0.35)
-    # Annotate R2 CNN+hist > GAT+hist
-    ax_b.text(0.145, 0.766, "0.752*", ha="center", va="bottom", fontsize=6.9, color=COL_CNN, fontweight="bold")
-    ax_b.text(1.145, 0.713, "0.699*", ha="center", va="bottom", fontsize=6.9, color=COL_CNN, fontweight="bold")
 
     ax_b.set_xticks(x_b)
     ax_b.set_xticklabels([s[3] for s in sub_specs], fontsize=7.9)
-    ax_b.set_ylabel("Episode-Level AP (Pure Sentinel-2 Labels)")
-    ax_b.set_ylim(0, 0.90)
-    ax_b.set_title("(b) 100% MODIS-Free VIIRS-Only Eval vs. Sentinel-2")
+    ax_b.set_ylabel("Episode-Level AP (Sentinel-2 dNBR Target)")
+    ax_b.set_ylim(0, 0.92)
+    ax_b.set_title("(b) VIIRS-Only External Eval vs. Sentinel-2 (SCL {4,5})")
     ax_b.grid(axis="y", linestyle="--", alpha=0.3)
     handles_b = [
         Patch(facecolor=COL_LGB, label="LightGBM"),
@@ -302,8 +321,12 @@ def plot_figS3_sentinel2() -> None:
     ]
     ax_b.legend(handles=handles_b, frameon=False, ncol=3, loc="upper right", fontsize=7.0)
     ax_b.text(
-        0.02, 0.03, "*CNN+Hist7d > GATv2+Hist7d\n (p_Holm = 0.004 / 0.027)",
-        transform=ax_b.transAxes, ha="left", va="bottom", fontsize=6.9, color="#263238",
+        0.02, 0.03,
+        f"5×5 spatial-block bootstrap (25 blocks):\n"
+        f"• R2 +Hist7d lifts (LGB/XGB/CNN): p_Holm ≤ 0.004\n"
+        f"• R2 CNN+hist vs GAT+hist: n.s. (p_Holm = {p_gc_35:.2f}/{p_gc_40:.2f})\n"
+        f"• R2 GAT+hist > LGB+hist: p_Holm = {p_gl_35:.4f}",
+        transform=ax_b.transAxes, ha="left", va="bottom", fontsize=6.5, color="#263238",
         bbox={"boxstyle": "round,pad=0.24", "facecolor": "#F4F6F7", "edgecolor": "#CFD8DC", "lw": 0.6},
     )
 

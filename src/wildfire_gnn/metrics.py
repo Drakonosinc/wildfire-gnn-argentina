@@ -245,6 +245,254 @@ def paired_block_bootstrap(
     }
 
 
+def paired_calendar_stratum_bootstrap(
+    y_true_2d: np.ndarray,
+    p_a_2d: np.ndarray,
+    p_b_2d: np.ndarray,
+    target_dates: pd.DatetimeIndex,
+    stratum_mask: np.ndarray,
+    k: int = 10,
+    n_boot: int = 10000,
+    block_days: int = 7,
+    seed: int = 42,
+    batch_size: int = 500,
+) -> dict[str, float]:
+    """Full-calendar circular moving-block bootstrap with stratum filtering inside each block.
+
+    Prevents calendar compression when evaluating sparse strata (e.g., high_ge30 days):
+    blocks of contiguous length ``block_days`` are resampled from the full calendar
+    (``n_days = y_true_2d.shape[0]``), and ``stratum_mask`` is applied inside each
+    resampled calendar replicate before computing AP and P@k.
+    """
+    mask = np.asarray(stratum_mask, dtype=bool).ravel()
+    n_days = int(y_true_2d.shape[0])
+    if len(mask) != n_days:
+        raise ValueError("stratum_mask length must match y_true_2d.shape[0].")
+
+    y_s = y_true_2d[mask]
+    pa_s = p_a_2d[mask]
+    pb_s = p_b_2d[mask]
+    dates_s = target_dates[mask]
+    n_stratum_days = int(mask.sum())
+    stratum_pos = int(y_s.sum())
+    if n_stratum_days == 0 or stratum_pos == 0:
+        return {
+            "ap_a": float("nan"),
+            "ap_b": float("nan"),
+            "delta_ap": float("nan"),
+            "delta_ap_ci_low": float("nan"),
+            "delta_ap_ci_high": float("nan"),
+            "p_value_ap": 1.0,
+            f"p_at_{k}_a": float("nan"),
+            f"p_at_{k}_b": float("nan"),
+            f"delta_p_at_{k}": float("nan"),
+            f"p_value_p_at_{k}": 1.0,
+            "n_valid_boot": 0.0,
+            "n_stratum_days": float(n_stratum_days),
+            "stratum_positives": float(stratum_pos),
+        }
+
+    ranked_a = daily_topk_ranks(pa_s, dates_s)
+    ranked_b = daily_topk_ranks(pb_s, dates_s)
+    hits_a_s = np.take_along_axis(y_s, ranked_a[:, :k], axis=1).sum(axis=1).astype(np.float64)
+    hits_b_s = np.take_along_axis(y_s, ranked_b[:, :k], axis=1).sum(axis=1).astype(np.float64)
+
+    obs_ap_a = float(average_precision_score(y_s.ravel(), pa_s.ravel()))
+    obs_ap_b = float(average_precision_score(y_s.ravel(), pb_s.ravel()))
+    obs_pk_a = float(hits_a_s.sum() / (n_stratum_days * k))
+    obs_pk_b = float(hits_b_s.sum() / (n_stratum_days * k))
+
+    pos_a, tot_a = _build_day_ap_histograms(y_s, pa_s, n_bins=512)
+    pos_b, tot_b = _build_day_ap_histograms(y_s, pb_s, n_bins=512)
+    pos_a_f = pos_a.astype(np.float64)
+    tot_a_f = tot_a.astype(np.float64)
+    pos_b_f = pos_b.astype(np.float64)
+    tot_b_f = tot_b.astype(np.float64)
+
+    n_blocks = int(np.ceil(n_days / block_days))
+    rng = np.random.default_rng(seed)
+    offsets = np.arange(block_days)
+    mask_idx = np.flatnonzero(mask)
+
+    ap_a_boot = np.empty(n_boot, dtype=np.float64)
+    ap_b_boot = np.empty(n_boot, dtype=np.float64)
+    pk_a_boot = np.full(n_boot, np.nan, dtype=np.float64)
+    pk_b_boot = np.full(n_boot, np.nan, dtype=np.float64)
+
+    def _batch_ap(p_sum: np.ndarray, t_sum: np.ndarray) -> np.ndarray:
+        total_pos = p_sum.sum(axis=1)
+        tp = np.cumsum(p_sum, axis=1)
+        tot = np.cumsum(t_sum, axis=1)
+        prec = np.divide(tp, tot, out=np.zeros_like(tp), where=tot > 0.0)
+        return np.where(
+            total_pos > 0.0,
+            np.sum(prec * p_sum, axis=1) / np.maximum(total_pos, 1.0),
+            np.nan,
+        )
+
+    for start_b in range(0, n_boot, batch_size):
+        end_b = min(start_b + batch_size, n_boot)
+        cur_b = end_b - start_b
+        starts = rng.integers(0, n_days, size=(cur_b, n_blocks))
+        idx = (starts[:, :, None] + offsets[None, None, :]).reshape(cur_b, -1)[:, :n_days] % n_days
+        W = np.zeros((cur_b, n_days), dtype=np.float64)
+        rows = np.arange(cur_b)[:, None]
+        np.add.at(W, (rows, idx), 1.0)
+        W_s = W[:, mask_idx]
+
+        ap_a_boot[start_b:end_b] = _batch_ap(W_s @ pos_a_f, W_s @ tot_a_f)
+        ap_b_boot[start_b:end_b] = _batch_ap(W_s @ pos_b_f, W_s @ tot_b_f)
+        denom_d = W_s.sum(axis=1) * float(k)
+        has_d = denom_d > 0.0
+        pk_a_sub = np.full(cur_b, np.nan, dtype=np.float64)
+        pk_b_sub = np.full(cur_b, np.nan, dtype=np.float64)
+        pk_a_sub[has_d] = (W_s[has_d] @ hits_a_s) / denom_d[has_d]
+        pk_b_sub[has_d] = (W_s[has_d] @ hits_b_s) / denom_d[has_d]
+        pk_a_boot[start_b:end_b] = pk_a_sub
+        pk_b_boot[start_b:end_b] = pk_b_sub
+
+    valid_ap = np.isfinite(ap_a_boot) & np.isfinite(ap_b_boot)
+    d_ap = ap_a_boot[valid_ap] - ap_b_boot[valid_ap]
+    valid_pk = np.isfinite(pk_a_boot) & np.isfinite(pk_b_boot)
+    d_pk = pk_a_boot[valid_pk] - pk_b_boot[valid_pk]
+
+    if len(d_ap) == 0:
+        p_ap = 1.0
+        ci_lo, ci_hi = float("nan"), float("nan")
+    else:
+        c_ap = min(int(np.sum(d_ap <= 0.0)), int(np.sum(d_ap >= 0.0)))
+        p_ap = min(1.0, (2 * c_ap + 1) / (len(d_ap) + 1))
+        ci_lo = float(np.percentile(d_ap, 2.5))
+        ci_hi = float(np.percentile(d_ap, 97.5))
+
+    if len(d_pk) == 0:
+        p_pk = 1.0
+    else:
+        c_pk = min(int(np.sum(d_pk <= 0.0)), int(np.sum(d_pk >= 0.0)))
+        p_pk = min(1.0, (2 * c_pk + 1) / (len(d_pk) + 1))
+
+    return {
+        "ap_a": obs_ap_a,
+        "ap_b": obs_ap_b,
+        "delta_ap": obs_ap_a - obs_ap_b,
+        "delta_ap_ci_low": ci_lo,
+        "delta_ap_ci_high": ci_hi,
+        "p_value_ap": float(p_ap),
+        f"p_at_{k}_a": obs_pk_a,
+        f"p_at_{k}_b": obs_pk_b,
+        f"delta_p_at_{k}": obs_pk_a - obs_pk_b,
+        f"p_value_p_at_{k}": float(p_pk),
+        "n_valid_boot": float(len(d_ap)),
+        "n_stratum_days": float(n_stratum_days),
+        "stratum_positives": float(stratum_pos),
+    }
+
+
+def paired_spatial_block_bootstrap(
+    y: np.ndarray,
+    pa: np.ndarray,
+    pb: np.ndarray,
+    block_ids: np.ndarray,
+    n_boot: int = 10000,
+    seed: int = 42,
+    n_bins: int = 512,
+    batch_size: int = 1000,
+) -> dict[str, float]:
+    """Cluster-paired bootstrap over spatial macro-blocks preserving neighbor & episode correlation."""
+    y_i = np.asarray(y, dtype=np.uint8).ravel()
+    pa_f = np.asarray(pa, dtype=np.float64).ravel()
+    pb_f = np.asarray(pb, dtype=np.float64).ravel()
+    blk_raw = np.asarray(block_ids).ravel()
+    if not (len(y_i) == len(pa_f) == len(pb_f) == len(blk_raw)):
+        raise ValueError("y, pa, pb, and block_ids must have equal length.")
+
+    pos_total = int(y_i.sum())
+    ap_a = float(average_precision_score(y_i, pa_f)) if pos_total > 0 else float("nan")
+    ap_b = float(average_precision_score(y_i, pb_f)) if pos_total > 0 else float("nan")
+    obs = ap_a - ap_b
+
+    uniq_blocks, blk_idx = np.unique(blk_raw, return_inverse=True)
+    n_blocks = len(uniq_blocks)
+    if n_blocks < 2 or pos_total == 0 or pos_total == len(y_i):
+        return {
+            "ap_a": ap_a,
+            "ap_b": ap_b,
+            "delta_ap": obs,
+            "ci95_low": float("nan"),
+            "ci95_high": float("nan"),
+            "p_ap": 1.0,
+            "n_blocks": float(n_blocks),
+            "n_valid_boot": 0.0,
+        }
+
+    def _build_cluster_hists(p_arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        q_grid = np.linspace(0.0, 1.0, n_bins + 1)
+        q_all = np.quantile(p_arr, q_grid)
+        q_pos = np.quantile(p_arr[y_i > 0], q_grid)
+        edges = np.unique(np.concatenate([q_all, q_pos]))
+        if len(edges) < 2:
+            edges = np.array([float(p_arr.min()) - 1e-6, float(p_arr.max()) + 1e-6])
+        m = len(edges) - 1
+        b_idx = (m - 1) - np.clip(np.searchsorted(edges[1:-1], p_arr, side="right"), 0, m - 1)
+        ph = np.zeros((n_blocks, m), dtype=np.float64)
+        th = np.zeros((n_blocks, m), dtype=np.float64)
+        np.add.at(th, (blk_idx, b_idx), 1.0)
+        np.add.at(ph, (blk_idx, b_idx), y_i.astype(np.float64))
+        return ph, th
+
+    pos_a, tot_a = _build_cluster_hists(pa_f)
+    pos_b, tot_b = _build_cluster_hists(pb_f)
+
+    def _batch_ap(p_sum: np.ndarray, t_sum: np.ndarray) -> np.ndarray:
+        t_pos = p_sum.sum(axis=1)
+        t_all = t_sum.sum(axis=1)
+        tp = np.cumsum(p_sum, axis=1)
+        tot = np.cumsum(t_sum, axis=1)
+        prec = np.divide(tp, tot, out=np.zeros_like(tp), where=tot > 0.0)
+        ok = (t_pos > 0.0) & (t_pos < t_all)
+        return np.where(ok, np.sum(prec * p_sum, axis=1) / np.maximum(t_pos, 1.0), np.nan)
+
+    rng = np.random.default_rng(seed)
+    ap_a_boot = np.empty(n_boot, dtype=np.float64)
+    ap_b_boot = np.empty(n_boot, dtype=np.float64)
+    for start_b in range(0, n_boot, batch_size):
+        end_b = min(start_b + batch_size, n_boot)
+        cur_b = end_b - start_b
+        draws = rng.integers(0, n_blocks, size=(cur_b, n_blocks))
+        W = np.zeros((cur_b, n_blocks), dtype=np.float64)
+        rows = np.arange(cur_b)[:, None]
+        np.add.at(W, (rows, draws), 1.0)
+        ap_a_boot[start_b:end_b] = _batch_ap(W @ pos_a, W @ tot_a)
+        ap_b_boot[start_b:end_b] = _batch_ap(W @ pos_b, W @ tot_b)
+
+    valid = np.isfinite(ap_a_boot) & np.isfinite(ap_b_boot)
+    d = ap_a_boot[valid] - ap_b_boot[valid]
+    if len(d) == 0:
+        return {
+            "ap_a": ap_a,
+            "ap_b": ap_b,
+            "delta_ap": obs,
+            "ci95_low": float("nan"),
+            "ci95_high": float("nan"),
+            "p_ap": 1.0,
+            "n_blocks": float(n_blocks),
+            "n_valid_boot": 0.0,
+        }
+    lo, hi = np.percentile(d, [2.5, 97.5])
+    c_min = min(int(np.sum(d <= 0.0)), int(np.sum(d >= 0.0)))
+    p_two = float(min(1.0, (2 * c_min + 1) / (len(d) + 1)))
+    return {
+        "ap_a": ap_a,
+        "ap_b": ap_b,
+        "delta_ap": obs,
+        "ci95_low": float(lo),
+        "ci95_high": float(hi),
+        "p_ap": p_two,
+        "n_blocks": float(n_blocks),
+        "n_valid_boot": float(len(d)),
+    }
+
+
 def subgroup_decomposition(
     y_true_2d: np.ndarray,
     y_prob_2d: np.ndarray,
